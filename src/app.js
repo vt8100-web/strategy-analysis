@@ -135,7 +135,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     impactRows,
     byDay,
     baseRows;
-  const { score, calc, streaks, aggregate, datePages, windowTotal, sortRows } = createAnalytics(
+  const { score, calc, streaks, aggregate, datePages, windowTotal, sortRows, podiumPlaces } = createAnalytics(
     BASE,
     state,
     add,
@@ -348,6 +348,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     const bar = document.createElement('div');
     bar.id = 'tableFilters';
     $('note').before(bar);
+    setupRanking();
     const area = document.createElement('section');
     area.id = 'calPicker';
     $('overview').before(area);
@@ -690,6 +691,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
         return;
       }
       if (q.clearfilters) {
+        if (state.view === 'ranking') clearRankLimits();
         updateDays(Object.fromEntries(dayOrder.map((k) => [k, null])));
         return;
       }
@@ -808,10 +810,14 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     $('calPicker').hidden = !isCal;
     if (isCal) prepareCalendar();
     const rank = state.view === 'ranking';
+    const beforeLimits = baseRows.length;
     if (rank || isM) {
-      rankPool = baseRows;
-      baseRows = baseRows.filter((x) => rankKeys.every((k) => rankPass(x, k)));
+      rankPool = rank
+        ? baseRows.filter((x) => x.active >= state.rank.minActive && x.trades >= state.rank.minTrades)
+        : baseRows;
+      baseRows = rankPool.filter((x) => rankKeys.every((k) => rankPass(x, k)));
     }
+    $('rankBar').hidden = !rank;
     byDay = Object.fromEntries(period.map((d) => [d, listFor(d)]));
     visibleTotal = windowTotal(displayed, byDay);
     rows = rank
@@ -819,6 +825,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       : baseRows.slice().sort(isM ? tableCompare : (a, b) => stSort(b) - stSort(a) || a.r.id - b.r.id);
     visible = isM && !runs ? rows.filter((x) => displayed.some((d) => x.ds[d].n)) : rows;
     impactRows = impact ? sortImpact(flips()) : [];
+    if (rank) rankAwards = podiumPlaces(rows);
     $('from').value = state.start;
     $('to').value = state.end;
     $('scope').value = state.scope;
@@ -878,7 +885,8 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
         '">' +
         T('Solo estas fechas', 'Use these dates') +
         '</button>';
-    $('overview').innerHTML = isM || !rows.length ? '' : impact ? impactInfo() : summaries();
+    $('overview').innerHTML =
+      isM || !rows.length ? '' : impact ? impactInfo() : rank ? podium() : summaries();
     $('note').className = isM && state.ex ? 'test' : '';
     $('note').innerHTML = isM
       ? (state.ex
@@ -964,15 +972,8 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     if (isCal) calInfo();
     if (!rows.length) $('overview').replaceChildren();
     if (rank) {
-      if (rows.length > 1)
-        $('overview').innerHTML = $('overview')
-          .innerHTML.replace(
-            T('Días verdes', 'Green days'),
-            T('Días con mayoría verde', 'Majority green days'),
-          )
-          .replace(T('Días rojos', 'Red days'), T('Días con mayoría roja', 'Majority red days'));
-      rankTools(rankPool.length);
-      if (!visible.length && rankPool.length)
+      rankTools(beforeLimits);
+      if (!visible.length && beforeLimits)
         $('result').innerHTML =
           '<div class="empty">' +
           T('Ninguna estrategia cumple los filtros.', 'No strategies match these filters.') +
@@ -1166,16 +1167,22 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       '</small></button></td>'
     );
   }
-  const total = (x) =>
-    '<td class="tot ' +
+  const total = (x, stat = () => '') =>
+    '<td' +
+    stat('p') +
+    ' class="tot ' +
     tone(x.t.p) +
     '">' +
     amount(x.t.p) +
-    '</td><td class="tot base">' +
+    '</td><td' +
+    stat('w') +
+    ' class="tot base">' +
     wr(x.t) +
     '<small>' +
     fraction(x.t) +
-    '</small></td><td class="tot ret ' +
+    '</small></td><td' +
+    stat('r') +
+    ' class="tot ret ' +
     tone(x.t.ret) +
     '">' +
     pct(x.t) +
@@ -1796,14 +1803,29 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     );
   }
   let rankPool = [];
+  let rankAwards = new Map();
   const rankKeys = ['green', 'red', 'longest', 'ending'];
-  const resetRank = () => ({ by: 'p', dir: -1, green: null, red: null, longest: null, ending: null });
+  const resetRank = () => ({
+    by: 'p',
+    dir: -1,
+    mode: 'performance',
+    minActive: 0,
+    minTrades: 0,
+    green: null,
+    red: null,
+    longest: null,
+    ending: null,
+  });
   state.rank = resetRank();
   const rankDefs = () => [
     ['name', T('Estrategia', 'Strategy'), (x) => x.r.name],
     ['p', 'PnL ' + unitName(), (x) => x.t.p],
     ['w', T('Acierto', 'Win rate'), (x) => x.t.rate],
     ['r', T('Rend. (SOL)', 'Return (SOL)'), (x) => x.t.ret],
+    ['active', T('Días activos', 'Active days'), (x) => x.active],
+    ['trades', T('Cierres', 'Trades'), (x) => x.trades],
+    ['avg', T('PnL medio/día', 'Avg. daily PnL'), (x) => x.avg],
+    ['pf', T('Factor de beneficio', 'Profit factor'), (x) => x.pf],
     ['green', T('Días verdes', 'Green days'), (x) => x.green],
     ['red', T('Días rojos', 'Red days'), (x) => x.red],
     ['share', T('% verdes', 'Green %'), greenPct],
@@ -1813,11 +1835,28 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     ['low', T('Peor cierre', 'Worst loss'), (x) => x.t.low || null],
     ['changes', rescueTitle(), (x) => x.recovered],
   ];
-  function activeDays(x) {
-    return Object.values(x.ds).filter((v) => v.n).length;
+  const factorText = (v) => (v == null ? '—' : v === Infinity ? '∞' : v.toFixed(2));
+  const performanceStats = ['name', 'p', 'w', 'r', 'active', 'trades', 'avg', 'pf', 'share'];
+  const dayStats = [
+    'name',
+    'p',
+    'active',
+    'green',
+    'red',
+    'share',
+    'longest',
+    'ending',
+    'high',
+    'low',
+    'changes',
+  ];
+  function rankVisible(key) {
+    return (
+      state.rank.mode === 'all' || (state.rank.mode === 'days' ? dayStats : performanceStats).includes(key)
+    );
   }
   function greenPct(x) {
-    return (100 * x.green) / activeDays(x);
+    return (100 * x.green) / x.active;
   }
   function sortRank(list) {
     const r = state.rank,
@@ -2235,46 +2274,177 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     $('dayReset').onclick = () => updateDays(Object.fromEntries(dayOrder.map((k) => [k, null])));
     refresh();
   }
+  function clearRankLimits() {
+    state.rank.minActive = state.rank.minTrades = 0;
+  }
+  function setupRanking() {
+    const bar = document.createElement('div');
+    bar.id = 'rankBar';
+    bar.hidden = true;
+    const modes = [
+      ['performance', T('Rendimiento', 'Performance')],
+      ['days', T('Días y rachas', 'Days & streaks')],
+      ['all', T('Todas las columnas', 'All columns')],
+    ];
+    const minimum = (id, label, hint) => `<label title="${hint}">${label}
+      <input type="number" inputmode="numeric" min="0" step="1" id="${id}" placeholder="0"></label>`;
+    bar.innerHTML = `<div class="rankModes" role="group" aria-label="${T('Columnas', 'Columns')}">
+      ${modes.map(([key, label]) => `<button data-rankmode="${key}">${label}</button>`).join('')}
+      </div><div class="rankMinimums">
+      ${minimum('minActive', T('Mín. días', 'Min. days'), T('Días con al menos un cierre', 'Days with at least one close'))}
+      ${minimum('minTrades', T('Mín. cierres', 'Min. trades'), T('Cierres del período', 'Closes in the period'))}
+      <button class="resetMinimums" id="resetMinimums" aria-label="${T('Quitar mínimos', 'Clear minimums')}" title="${T('Quitar mínimos', 'Clear minimums')}">×</button>
+      </div><button id="rankHelp">${iconUse('info')}${T('Métricas', 'Metrics')}</button>`;
+    $('note').before(bar);
+    for (const mode of bar.querySelectorAll('[data-rankmode]')) {
+      mode.onclick = () => {
+        state.rank.mode = mode.dataset.rankmode;
+        if (!rankVisible(state.rank.by)) Object.assign(state.rank, { by: 'p', dir: -1 });
+        render();
+      };
+    }
+    for (const key of ['minActive', 'minTrades']) {
+      const field = $(key);
+      field.onchange = field.oninput = () => {
+        if (!field.validity.valid || (field.value && !Number.isSafeInteger(field.valueAsNumber))) {
+          if (document.activeElement !== field) field.value = state.rank[key] || '';
+          return;
+        }
+        const value = field.valueAsNumber || 0;
+        if (value === state.rank[key]) return;
+        updateDays({ [key]: value });
+      };
+      field.onblur = () => {
+        field.value = state.rank[key] || '';
+      };
+    }
+    $('resetMinimums').onclick = () => {
+      clearRankLimits();
+      render();
+      $('minActive').focus({ preventScroll: true });
+    };
+    $('rankHelp').onclick = rankHelp;
+  }
+  function rankHelp() {
+    const items = [
+      [
+        T('Medallas por PnL', 'PnL medals'),
+        T(
+          'El oro, la plata y el bronce corresponden a los tres primeros resultados positivos de la selección. Los empates comparten medalla. La columna # sigue el orden de la tabla.',
+          'Gold, silver and bronze mark the top three positive results in the selection. Ties share a medal. Row numbers follow the current sort order.',
+        ),
+      ],
+      [
+        T('Días activos y cierres', 'Active days and trades'),
+        T(
+          'Un día activo tiene al menos un cierre, incluso si el neto es cero. Los mínimos se aplican solo al Ranking. Compara la cantidad de días antes de interpretar un porcentaje.',
+          'An active day has at least one close, even if the net result is zero. Minimums apply to Ranking only. Check the number of days before comparing percentages.',
+        ),
+      ],
+      [
+        T('PnL medio por día', 'Average daily PnL'),
+        T(
+          'PnL neto dividido entre días activos. Los días sin cierres quedan fuera del promedio.',
+          'Net PnL divided by active days. Days without closes are excluded.',
+        ),
+      ],
+      [
+        T('Factor de beneficio', 'Profit factor'),
+        T(
+          'Suma de ganancias entre el valor absoluto de las pérdidas de los cierres en la moneda seleccionada. ∞ indica ganancias sin pérdidas. Una raya indica que no hay ganancias ni pérdidas.',
+          'Total gains divided by the absolute value of total losses across closed trades in the selected currency. ∞ means gains with no losses. A dash means neither gains nor losses.',
+        ),
+      ],
+      [
+        T('Días y rachas', 'Days and streaks'),
+        T(
+          'El porcentaje verde usa los días con cierres. La racha máxima cuenta días consecutivos en verde. La racha al final llega hasta el último día seleccionado. Pulsa una racha para ver las fechas.',
+          'Green % uses days with closes. Best streak counts consecutive profitable days. End streak runs through the last selected date. Select a streak to inspect its dates.',
+        ),
+      ],
+      [rescueTitle(), rescueHint()],
+    ];
+    dialog(
+      `<h2>Ranking · ${T('Métricas', 'Metrics')}</h2>${items.map(([title, hint]) => `<h4>${title}</h4><p>${hint}</p>`).join('')}`,
+    );
+  }
   function rankTools(total) {
     const r = state.rank;
     $('where').innerHTML =
-      '<span>Ranking <small>' + rows.length + ' / ' + total + '</small></span>' + filterControls(total);
-    const title = rankDefs().find((v) => v[0] === r.by)?.[1] || 'PnL';
-    const direction =
-      r.by === 'name'
-        ? r.dir === 1
-          ? 'A–Z'
-          : 'Z–A'
-        : r.dir === 1
-          ? T('menor a mayor', 'low to high')
-          : T('mayor a menor', 'high to low');
-    $('note').innerHTML =
-      '<b>' +
-      title +
-      ' · ' +
-      direction +
-      '</b><span>' +
-      T(
-        'Racha máxima = días verdes seguidos. Racha al final = hasta el ' +
-          dm(state.end) +
-          '. Pulsa la racha para ver las fechas.',
-        'Best streak = longest green run. End streak = green run through ' +
-          dm(state.end) +
-          '. Click a streak for dates.',
-      ) +
-      '</span>' +
-      (r.by === 'p'
-        ? ''
-        : '<span>' + T('Desempate por mayor PnL.', 'Ties use higher PnL first.') + '</span>') +
-      '<span>' +
-      T('% verdes = días verdes / días con cierres.', 'Green % = profitable days / days with closes.') +
-      '</span><span><b>' +
-      rescueTitle() +
-      '</b> · ' +
-      rescueHint() +
-      ' ' +
-      T('Pulsa la cifra para ver las fechas.', 'Click a count for dates.') +
-      '</span>';
+      '<span>Ranking <small aria-live="polite">' +
+      rows.length +
+      ' / ' +
+      total +
+      '</small></span>' +
+      filterControls(rankPool.length);
+    $('rankBar')
+      .querySelectorAll('[data-rankmode]')
+      .forEach((btn) => {
+        btn.setAttribute('aria-pressed', String(r.mode === btn.dataset.rankmode));
+      });
+    for (const key of ['minActive', 'minTrades']) {
+      if (Number($(key).value) !== r[key]) $(key).value = r[key] || '';
+    }
+    $('resetMinimums').disabled = !r.minActive && !r.minTrades;
+    $('note').innerHTML = '';
+  }
+
+  const metal = (place) => [null, T('Oro', 'Gold'), T('Plata', 'Silver'), T('Bronce', 'Bronze')][place];
+  function medal(place) {
+    return `<span class="podiumMedal" role="img" aria-label="${metal(place)} · PnL">
+      <svg viewBox="0 0 64 76" aria-hidden="true">
+        <path d="M15 37 6 70l12-5 7 9 9-32m15-5 9 33-12-5-7 9-9-32" fill="#2666a0"/>
+        <path d="M17 44 11 65l5-2 6-19m25 0 6 21-5-2-6-19" fill="#79c6ff"/>
+        <circle cx="32" cy="31" r="28" fill="var(--metalEdge)"/>
+        <circle cx="32" cy="29" r="28" fill="var(--metal)"/>
+        <path d="M6 29a26 26 0 0 1 49-12" stroke="#fff" stroke-opacity=".68" stroke-width="2"/>
+        <circle cx="32" cy="29" r="22" fill="var(--metalLight)" stroke="var(--metalEdge)" stroke-width="1.5"/>
+        <path d="M12 30a20 20 0 0 1 36-13L17 42a20 20 0 0 1-5-12" fill="#fff" opacity=".23"/>
+        <path d="M32 10l1.5 3 3.5.5-2.5 2.5.6 3.4-3.1-1.6-3.1 1.6.6-3.4-2.5-2.5 3.5-.5Z" fill="var(--metalInk)"/>
+        <text x="32" y="42" font-size="27" font-weight="850" text-anchor="middle" fill="var(--metalInk)">${place}</text>
+      </svg></span>`;
+  }
+  function podium() {
+    const days = Object.values(byDay).filter((d) => d.n);
+    const green = days.filter((d) => d.net > 0).length,
+      red = days.filter((d) => d.net < 0).length;
+    const net = aggregate(rows).p,
+      wins = rows.filter((x) => x.t.p > 0).length;
+    const labels = T('Mayoría por día', 'Daily majority');
+    const tally = [
+      [green, 'up', T('verdes', 'green')],
+      [red, 'down', T('rojos', 'red')],
+      [days.length - green - red, 'flat', T('empates', 'tied')],
+    ];
+    const result = `<div class="rankTotals">
+      <div><span>${T('PnL neto', 'Net PnL')} · ${unitName()}</span><b class="rankNet ${cls(net)}">${amount(net)}</b></div>
+      <div><span>${T('Rentables', 'Profitable')}</span><b class="rankProfitable">${wins} / ${rows.length}</b></div>
+      <small title="${labels}">${T('Mayoría', 'Majority')} ${tally.map(([n, c, l]) => `<span class="${c}">${n} ${l}</span>`).join('')}</small>
+      </div>`;
+    const byId = new Map(rows.map((x) => [x.r.id, x]));
+    const cards = [...rankAwards]
+      .slice(0, 3)
+      .map(([id, place]) => {
+        const x = byId.get(id);
+        const details =
+          x.active +
+          T(x.active === 1 ? ' día' : ' días', x.active === 1 ? ' day' : ' days') +
+          ' · ' +
+          fmt(x.trades) +
+          T(x.trades === 1 ? ' cierre' : ' cierres', x.trades === 1 ? ' trade' : ' trades');
+        return `<button class="podiumCard" data-place="${place}" data-row="${id}" title="${metal(place)} · PnL · ${name(x.r)}">
+        ${medal(place)}<span class="podiumInfo">
+          <span class="podiumName"><span>${identifier(x.r)}</span> ${name(x.r)}</span>
+          <strong><span class="up">${amount(x.t.p)}</span> <small>${unitName()}</small></strong>
+          <span class="podiumSample">${details}</span>
+        </span></button>`;
+      })
+      .join('');
+    const empty = T(
+      'Ninguna estrategia terminó en positivo con estos filtros.',
+      'No strategy finished in profit with these filters.',
+    );
+    return `<div class="rankSummary">${result}<div class="podium" role="group" aria-label="${T('Mejores resultados por PnL', 'Highest positive PnL')}">${cards || `<span class="podiumEmpty">${empty}</span>`}</div></div>`;
   }
   function calLink(x, n, c) {
     const label =
@@ -2332,7 +2502,11 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
           k === 'changes' ? rescueHint() : k === 'w' ? T('Porcentaje de aciertos', 'Win rate') : title;
         const icon = on ? (r.dir === 1 ? 'M3 10l5-5 5 5' : 'M3 6l5 5 5-5') : 'M4 6l4-4 4 4M4 10l4 4 4-4';
         return (
-          '<th scope="col" aria-sort="' +
+          '<th scope="col" data-stat="' +
+          k +
+          '" ' +
+          (attr === 'data-sortkey' && !rankVisible(k) ? 'hidden ' : '') +
+          'aria-sort="' +
           sort +
           '" class="' +
           (on ? 'sorted' : '') +
@@ -2352,54 +2526,37 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       .join('');
   }
   function ranking() {
-    const head = sortableHead(rankDefs(), state.rank, 'data-sortkey');
+    const head =
+      `<th scope="col" data-stat="position" title="${T('Posición en este orden', 'Position in current order')}">#</th>` +
+      sortableHead(rankDefs(), state.rank, 'data-sortkey');
+    const stat = (key) => ' data-stat="' + key + '"' + (rankVisible(key) ? '' : ' hidden');
     const body = visible
-      .map(
-        (x) =>
-          '<tr>' +
-          left(x) +
-          '<td>' +
-          calLink(x, x.green, 'up') +
-          '</td><td>' +
-          calLink(x, x.red, 'down') +
-          '</td><td class="tot base">' +
-          greenPct(x).toFixed(1) +
-          '%<small>' +
-          x.green +
-          '/' +
-          activeDays(x) +
-          '</small></td><td>' +
-          streakCell(x, 'longest') +
-          '</td><td>' +
-          streakCell(x, 'ending') +
-          '</td><td class="up">' +
-          (x.t.high ? amount(x.t.high) : '—') +
-          '</td><td class="down">' +
-          (x.t.low ? amount(x.t.low) : '—') +
-          '</td><td><button class="revealCase ' +
-          (x.recovered ? 'hasCase' : '') +
-          '" data-reveal="' +
-          x.r.id +
-          '" title="' +
-          rescueHint() +
-          '" aria-label="' +
-          identifier(x.r) +
-          ' · ' +
-          rescueTitle() +
-          ' · ' +
-          x.recovered +
-          '">' +
-          x.recovered +
-          '</button></td></tr>',
-      )
+      .map((x, i) => {
+        const place = rankAwards.get(x.r.id);
+        const medalLabel = place ? metal(place) + ' · PnL' : '';
+        const position = place
+          ? `<span class="rankMedal" data-place="${place}" title="${medalLabel}" aria-label="${medalLabel} · ${i + 1}">${i + 1}</span>`
+          : i + 1;
+        return `<tr>
+        <td data-stat="position">${position}</td>
+        <td class="base" data-stat="name">${headBtn(x.r, name(x.r))}</td>
+        ${total(x, stat)}
+        <td${stat('active')}>${x.active}</td>
+        <td${stat('trades')}>${fmt(x.trades)}</td>
+        <td${stat('avg')} class="${cls(x.avg)}">${amount(x.avg)}</td>
+        <td${stat('pf')}>${factorText(x.pf)}</td>
+        <td${stat('green')}>${calLink(x, x.green, 'up')}</td>
+        <td${stat('red')}>${calLink(x, x.red, 'down')}</td>
+        <td class="tot base" data-stat="share">${greenPct(x).toFixed(1)}%<small>${x.green}/${x.active}</small></td>
+        <td${stat('longest')}>${streakCell(x, 'longest')}</td>
+        <td${stat('ending')}>${streakCell(x, 'ending')}</td>
+        <td${stat('high')} class="up">${x.t.high ? amount(x.t.high) : '—'}</td>
+        <td${stat('low')} class="down">${x.t.low ? amount(x.t.low) : '—'}</td>
+        <td${stat('changes')}><button class="revealCase ${x.recovered ? 'hasCase' : ''}" data-reveal="${x.r.id}" title="${rescueHint()}" aria-label="${identifier(x.r)} · ${rescueTitle()} · ${x.recovered}">${x.recovered}</button></td>
+      </tr>`;
+      })
       .join('');
-    return (
-      '<div class="scroll rankTable"><table><thead><tr>' +
-      head +
-      '</tr></thead><tbody>' +
-      body +
-      '</tbody></table></div>'
-    );
+    return `<div class="scroll rankTable"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
   }
   function dialog(html, route = null) {
     if (!$('detail').open) parents = [];
@@ -3055,6 +3212,9 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       isC = state.view === 'calendar',
       unit = unitName();
     const impact = state.view === 'changes';
+    const isRank = state.view === 'ranking';
+    const rankColumns = isRank ? rankDefs().filter(([key]) => rankVisible(key)) : [];
+    const rankNet = isRank ? aggregate(visible).p : null;
     const solo = isC && rows.length === 1;
     let cols = solo
       ? [
@@ -3094,17 +3254,33 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
         ...Array.from({ length: width }, (_, i) => [runHeading(i), 145]),
       );
     else if (isM) cols.push(...displayed.map((d) => [dateTitle(d), 133]));
-    else if (!isC)
-      cols.push(
-        [T('Días verdes', 'Green days'), 125],
-        [T('Días rojos', 'Red days'), 125],
-        [T('% verdes', 'Green %'), 125],
-        [dayLabel('longest'), 145],
-        [dayLabel('ending'), 145],
-        [T('Mejor cierre', 'Best win'), 140],
-        [T('Peor cierre', 'Worst loss'), 140],
-        [rescueTitle(), 160],
-      );
+    else if (isRank) {
+      const widths = {
+        name: 430,
+        p: 155,
+        w: 135,
+        r: 155,
+        active: 145,
+        trades: 115,
+        avg: 170,
+        pf: 155,
+        green: 135,
+        red: 135,
+        share: 130,
+        longest: 170,
+        ending: 165,
+        high: 150,
+        low: 150,
+        changes: 170,
+      };
+      cols = [
+        ['#', 72],
+        ...rankColumns.map(([key, title]) => {
+          const arrow = state.rank.by === key ? (state.rank.dir === 1 ? ' ↑' : ' ↓') : '';
+          return [title + arrow, widths[key]];
+        }),
+      ];
+    }
     if (impact)
       cols = impactDefs().map(([key, title, , width]) => {
         const { by, dir } = state.impactSort;
@@ -3129,9 +3305,9 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       const subset = lines.slice(p * limit, (p + 1) * limit),
         H = 216 + extra + subset.length * rh,
         can = document.createElement('canvas'),
-        scale = Math.min(2, 12800 / H, Math.sqrt(24000000 / (H * W)));
-      can.width = W * scale;
-      can.height = H * scale;
+        scale = Math.min(2, 12800 / (isRank ? Math.max(W, H) : H), Math.sqrt(24000000 / (H * W)));
+      can.width = isRank ? Math.ceil(W * scale) : W * scale;
+      can.height = isRank ? Math.ceil(H * scale) : H * scale;
       const dark = document.documentElement.classList.contains('night');
       const ctx = can.getContext('2d');
       ctx.scale(scale, scale);
@@ -3144,6 +3320,21 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
           ctx.textBaseline = 'middle';
           ctx.font = wt + ' ' + size + 'px Arial, sans-serif';
           ctx.textAlign = align;
+          if (isRank) {
+            // Fit the font uniformly instead of squeezing wide labels horizontally.
+            const width = ctx.measureText(s).width;
+            if (width > max) {
+              const fit = Math.max(12, Math.floor((size * max) / width));
+              ctx.font = wt + ' ' + fit + 'px Arial, sans-serif';
+              if (ctx.measureText(s).width > max) {
+                const letters = Array.from(s);
+                while (letters.length && ctx.measureText(letters.join('') + '…').width > max) letters.pop();
+                s = letters.join('') + '…';
+              }
+            }
+            ctx.fillText(s, x, y);
+            return;
+          }
           ctx.fillText(s, x, y, max);
         };
       box(0, 0, W, H, dark ? '#000' : 'white');
@@ -3194,7 +3385,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
                 ? solo
                   ? T('Racha verde máxima · ', 'Longest green streak · ') + rows[0].streak.win.length
                   : T('Mayoría por día', 'Daily majority')
-                : T('Acumulado en ', 'Total in ') + unit,
+                : T('PnL neto · ', 'Net PnL · ') + unit + '  ' + amount(rankNet),
         W - 25,
         69,
         18,
@@ -3245,7 +3436,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       subset.forEach((item, i) => {
         let x = 24,
           y = 155 + extra + i * rh;
-        function cell(s, index, v = 0, sub = '', left = false) {
+        function cell(s, index, v = 0, sub = '', left = false, award = 0) {
           let w = cols[index][1],
             bg = v > 0 ? '#d4f3e7' : v < 0 ? '#fee0da' : i % 2 ? '#f4f8fa' : '#eaf1f5',
             c = v > 0 ? '#00644c' : v < 0 ? '#9d2a22' : '#173852';
@@ -3254,6 +3445,13 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
             c = v > 0 ? '#5ce6a9' : v < 0 ? '#ff8388' : '#efeff1';
           }
           box(x, y, w - 2, rh - 2, bg);
+          if (award) {
+            ctx.fillStyle = [null, '#ffda67', '#ccd6e4', '#e9a474'][award];
+            ctx.beginPath();
+            ctx.arc(x + w / 2, y + rh / 2, 21, 0, Math.PI * 2);
+            ctx.fill();
+            c = '#19212d';
+          }
           tx(
             String(s),
             x + (left ? 10 : w / 2),
@@ -3261,7 +3459,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
             16,
             c,
             left ? 'left' : 'center',
-            w - 18,
+            award ? 38 : w - 18,
           );
           if (sub) tx(sub, x + w / 2, y + 37, 14, dark ? '#c4c4ca' : '#3b566c', 'center', w - 8, 400);
           x += w;
@@ -3331,38 +3529,41 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
           return;
         }
         const t = item.t;
+        if (isRank) {
+          cell(p * limit + i + 1, 0, 0, '', false, rankAwards.get(item.r.id));
+          const values = {
+            name: [identifier(item.r) + '   ' + item.r.name, 0, '', true],
+            p: [amount(t.p), t.p],
+            w: [wr(t), 0, fraction(t)],
+            r: [pct(t), t.ret],
+            active: [fmt(item.active)],
+            trades: [fmt(item.trades)],
+            avg: [amount(item.avg), item.avg],
+            pf: [factorText(item.pf)],
+            green: [fmt(item.green), item.green],
+            red: [fmt(item.red), -item.red],
+            share: [greenPct(item).toFixed(1) + '%', 0, item.green + '/' + item.active],
+            longest: [item.longest, item.longest, item.longest ? runDates(item.streak.win) : ''],
+            ending: [item.ending, item.ending, item.ending ? runDates(item.streak.tail) : ''],
+            high: [t.high ? amount(t.high) : '—', t.high],
+            low: [t.low ? amount(t.low) : '—', t.low],
+            changes: [fmt(item.recovered)],
+          };
+          rankColumns.forEach(([key], j) => {
+            const [value, color, sub, left] = values[key];
+            cell(value, j + 1, color, sub, left);
+          });
+          return;
+        }
         cell(identifier(item.r) + '   ' + item.r.name, 0, 0, '', true);
         cell(amount(t.p), 1, t.p);
         cell(fraction(t), 2);
         cell(wr(t), 3);
         cell(pct(t), 4, t.ret);
-        if (isM)
-          displayed.forEach((d, k) => {
-            let z = item.ds[d];
-            cell(z.n ? mainVal(z) : '—', k + 5, state.ex ? z.wo : z.p, z.n ? subVal(z) : '');
-          });
-        else
-          [
-            item.green,
-            item.red,
-            greenPct(item).toFixed(1) + '%',
-            item.longest,
-            item.ending,
-            t.high ? amount(t.high) : '—',
-            t.low ? amount(t.low) : '—',
-            item.recovered,
-          ].forEach((v, j) =>
-            cell(
-              v,
-              j + 5,
-              j === 3 || j === 4 ? v : 0,
-              j === 3 && item.longest
-                ? runDates(item.streak.win)
-                : j === 4 && item.ending
-                  ? runDates(item.streak.tail)
-                  : '',
-            ),
-          );
+        displayed.forEach((d, k) => {
+          let z = item.ds[d];
+          cell(z.n ? mainVal(z) : '—', k + 5, state.ex ? z.wo : z.p, z.n ? subVal(z) : '');
+        });
       });
       tx(
         sourceLabel +

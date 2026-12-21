@@ -155,6 +155,95 @@ test('No activity has no return or win rate, distinct from a flat close', () => 
   assert.equal(aggregate([]).ret, null);
 });
 
+test('PnL medals respect ties, the filtered pool and the positive cutoff regardless of table order', () => {
+  const { podiumPlaces } = createAnalytics({}, {}, add);
+  const rows = [0, 4, -1, 6, 5, 6, 5].map((p, id) => ({ r: { id }, t: { p } }));
+  assert.deepEqual(
+    [...podiumPlaces(rows)],
+    [
+      [3, 1],
+      [5, 1],
+      [4, 3],
+      [6, 3],
+    ],
+  );
+  assert.deepEqual([...podiumPlaces(rows.slice().reverse())], [...podiumPlaces(rows)]);
+  assert.deepEqual(
+    [...podiumPlaces(rows.slice(0, 4))],
+    [
+      [3, 1],
+      [1, 2],
+    ],
+  );
+  assert.equal(podiumPlaces(rows.filter((x) => x.t.p <= 0)).size, 0);
+  assert.equal(podiumPlaces([]).size, 0);
+});
+
+test('Ranking counts flat days, skips missing days and sums gross results by close', () => {
+  const { calc } = createAnalytics({}, { unit: 'SOL' }, add);
+  const [a, b, c, d, e, outside] = dates(6);
+  const row = {
+    days: {
+      [a]: [close(0.5), close(-0.5)],
+      [b]: [close(0)],
+      [c]: [],
+      [e]: [close(1), close(-0.25)],
+      [outside]: [close(-7)],
+    },
+  };
+  const result = calc(row, [a, b, c, d, e]);
+  assert.equal(result.active, 3);
+  assert.equal(result.trades, 5);
+  assert.equal(result.green, 1);
+  assert.equal(result.red, 0);
+  near(result.avg, 0.25);
+  near(result.pf, 2);
+});
+
+test('Daily USD weights each close at its own price while fixed USD stays in SOL until display', () => {
+  const [a, b] = dates(2);
+  const base = { rate: 120, sol: { [a]: 50, [b]: 300 } };
+  const row = { days: { [a]: [close(0.2)], [b]: [close(-0.1)] } };
+  const state = { unit: 'day' };
+  const { calc } = createAnalytics(base, state, add);
+  const daily = calc(row, [a, b]);
+  near(daily.avg, -10);
+  near(daily.pf, 10 / 30);
+  for (const unit of ['USD', 'SOL']) {
+    state.unit = unit;
+    const result = calc(row, [a, b]);
+    near(result.avg, 0.05);
+    near(result.pf, 2);
+    near(result.t.ret, daily.t.ret);
+  }
+});
+
+test('Profit factor distinguishes no losses, only losses, break-even closes and no activity', () => {
+  const { calc } = createAnalytics({}, { unit: 'SOL' }, add);
+  const [d] = dates(1);
+  const row = (...values) => calc({ days: { [d]: values.map((v) => close(v)) } }, [d]);
+  assert.equal(row(1, 0).pf, Infinity);
+  assert.equal(row(-1, 0).pf, 0);
+  assert.equal(row(1, -1).pf, 1);
+  assert.equal(row(0).pf, null);
+  assert.equal(row(0).avg, 0);
+  const empty = row();
+  assert.equal(empty.active, 0);
+  assert.equal(empty.trades, 0);
+  assert.equal(empty.avg, null);
+  assert.equal(empty.pf, null);
+  near(row(1, -0.000001).pf, 1000000);
+});
+
+test('Profit factor sorting keeps tied unbeaten strategies stable and missing values last', () => {
+  const { calc, sortRows } = createAnalytics({}, { unit: 'SOL' }, add);
+  const [d] = dates(1);
+  const rows = [1, 0, -1, 2].map((pnl, id) => calc({ id, days: { [d]: [close(pnl)] } }, [d]));
+  const ids = (dir) => sortRows(rows, (x) => x.pf, dir, 'en').map((x) => x.r.id);
+  assert.deepEqual(ids(-1), [0, 3, 2, 1]);
+  assert.deepEqual(ids(1), [2, 0, 3, 1]);
+});
+
 test('Loss Impact removes just one worst close per day and never revises actual totals', () => {
   const { calc, aggregate } = createAnalytics({}, { unit: 'SOL' }, add);
   const days = dates(4);

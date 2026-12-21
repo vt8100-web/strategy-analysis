@@ -37,7 +37,10 @@ function createAnalytics(BASE, state, add) {
   function calc(r, days) {
     const ds = {},
       ops = [];
-    let green = 0,
+    let active = 0,
+      grossProfit = 0,
+      grossLoss = 0,
+      green = 0,
       red = 0,
       what = 0,
       recovered = 0;
@@ -47,7 +50,13 @@ function createAnalytics(BASE, state, add) {
       let v = score(a);
       ds[d] = v;
       if (!v.n) continue;
-      for (const op of a) ops.push(op);
+      active++;
+      // Offset gains and losses still count separately on a flat day.
+      for (const op of a) {
+        ops.push(op);
+        if (op[5] > 0) grossProfit += op[5];
+        if (op[5] < 0) grossLoss -= op[5];
+      }
       if (v.p > 0) green++;
       if (v.p < 0) red++;
       what += v.wo;
@@ -59,6 +68,10 @@ function createAnalytics(BASE, state, add) {
       r,
       ds,
       t,
+      active,
+      trades: t.n,
+      avg: active ? t.p / active : null,
+      pf: grossLoss ? grossProfit / grossLoss : grossProfit ? Infinity : null,
       green,
       red,
       what,
@@ -141,6 +154,18 @@ function createAnalytics(BASE, state, add) {
       return diff * dir || tieBreak(a, b);
     });
   }
-  return { score, calc, streaks, aggregate, datePages, windowTotal, sortRows };
+  // Competition ranking by positive period PnL, independent of the table sort.
+  function podiumPlaces(list) {
+    const leaders = list.filter((x) => x.t.p > 0).sort((a, b) => b.t.p - a.t.p || a.r.id - b.r.id);
+    const places = new Map();
+    let place = 0;
+    for (const [i, x] of leaders.entries()) {
+      if (!i || x.t.p !== leaders[i - 1].t.p) place = i + 1;
+      if (place > 3) break;
+      places.set(x.r.id, place);
+    }
+    return places;
+  }
+  return { score, calc, streaks, aggregate, datePages, windowTotal, sortRows, podiumPlaces };
 }
 if (typeof module !== 'undefined') module.exports = createAnalytics;
