@@ -1,0 +1,27 @@
+# Private inputs, snapshots and standalone builds
+/private/
+/dist/
+*.csv
+*.json
+*.jsonl
+*.ndjson
+*.html
+*.xlsx
+*.zip
+*.bak
+*.tmp
+!/index.html
+!/examples/portfolio.json
+!/examples/trades.csv
+
+# Local credentials and development files
+.env
+.env.*
+*.pem
+*.key
+__pycache__/
+*.py[cod]
+.venv/
+node_modules/
+.DS_Store
+Thumbs.db

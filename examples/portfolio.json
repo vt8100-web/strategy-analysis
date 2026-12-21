@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "cutoff": "2026-01-07 09:00:00",
+  "fixed_usd": 120,
+  "strategies": [
+    { "id": "north-a", "name": "North, A", "archived": false },
+    { "id": "north-b", "name": "North B", "archived": true }
+  ],
+  "trades": [
+    { "id": "a01", "strategy_id": "north-a", "date": "2026-01-05", "time": "09:00:00", "pnl_sol": 0.04, "cost_sol": 0.20, "token": "PICO", "token_address": "demo-mint-01" },
+    { "id": "a02", "strategy_id": "north-a", "date": "2026-01-05", "time": "09:30:00", "pnl_sol": -0.01, "cost_sol": 0.10, "token": "LAGO", "token_address": "" },
+    { "id": "b01", "strategy_id": "north-b", "date": "2026-01-05", "time": "10:00:00", "pnl_sol": 0.02, "cost_sol": 0.20, "token": "PICO", "token_address": "demo-mint-01" },
+    { "id": "a03", "strategy_id": "north-a", "date": "2026-01-06", "time": "11:00:00", "pnl_sol": -0.06, "cost_sol": 0.20, "token": "ORBIT", "token_address": "demo-mint-02" },
+    { "id": "b02", "strategy_id": "north-b", "date": "2026-01-06", "time": "12:00:00", "pnl_sol": 0.04, "cost_sol": 0.20, "token": "ORBIT", "token_address": "demo-mint-02" },
+    { "id": "a04", "strategy_id": "north-a", "date": "2026-01-07", "time": "08:30:00", "pnl_sol": 0.08, "cost_sol": 0.20, "token": "PICO", "token_address": "demo-mint-01" },
+    { "id": "b03", "strategy_id": "north-b", "date": "2026-01-07", "time": "08:45:00", "pnl_sol": -0.03, "cost_sol": 0.20, "token": "PICO", "token_address": "demo-mint-01" },
+    { "id": "b04", "strategy_id": "north-b", "date": "2026-01-07", "time": "09:00:00", "pnl_sol": 0.01, "cost_sol": 0.10, "token": "LAGO", "token_address": "demo-mint-03" }
+  ],
+  "daily": {
+    "2026-01-05": { "sol_usd": 100, "fg": 48 },
+    "2026-01-06": { "sol_usd": 110 },
+    "2026-01-07": { "sol_usd": 120, "fg": 62 }
+  }
+}

@@ -1,0 +1,9 @@
+trade_id,strategy_id,strategy_name,date,time,pnl_sol,cost_sol,token,token_address,sol_usd,fg,archived
+a01,north-a,"North, A",2026-01-05,09:00:00,0.04,0.20,PICO,demo-mint-01,100,48,false
+a02,north-a,"North, A",2026-01-05,09:30:00,-0.01,0.10,LAGO,,100,48,false
+b01,north-b,North B,2026-01-05,10:00:00,0.02,0.20,PICO,demo-mint-01,100,48,true
+a03,north-a,"North, A",2026-01-06,11:00:00,-0.06,0.20,ORBIT,demo-mint-02,110,,false
+b02,north-b,North B,2026-01-06,12:00:00,0.04,0.20,ORBIT,demo-mint-02,110,,true
+a04,north-a,"North, A",2026-01-07,08:30:00,0.08,0.20,PICO,demo-mint-01,120,62,false
+b03,north-b,North B,2026-01-07,08:45:00,-0.03,0.20,PICO,demo-mint-01,120,62,true
+b04,north-b,North B,2026-01-07,09:00:00,0.01,0.10,LAGO,demo-mint-03,120,62,true

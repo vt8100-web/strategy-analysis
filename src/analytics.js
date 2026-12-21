@@ -1,0 +1,104 @@
+// Returns are calculated in SOL. Currency only changes the PnL display.
+function createAnalytics(BASE, state, add) {
+  function score(ops) {
+    let n = ops.length,
+      w = 0,
+      p = 0,
+      native = 0,
+      c = 0,
+      low = 0,
+      high = 0,
+      loss = 0;
+    for (const t of ops) {
+      p += t[5];
+      native += t[0];
+      c += t[1];
+      if (t[0] > 0) w++;
+      if (t[0] < 0) loss++;
+      low = Math.min(low, t[5]);
+      high = Math.max(high, t[5]);
+    }
+    p = +p.toFixed(11);
+    native = +native.toFixed(12);
+    return {
+      n,
+      w,
+      p,
+      native,
+      c,
+      loss,
+      low,
+      high,
+      ret: c ? (100 * native) / c : null,
+      rate: n ? (100 * w) / n : null,
+      wo: +(p - low).toFixed(11),
+    };
+  }
+  function calc(r, days) {
+    const ds = {},
+      ops = [];
+    let green = 0,
+      red = 0,
+      what = 0,
+      recovered = 0;
+    for (const d of days) {
+      let a = r.days[d] || [];
+      for (const t of a) t[5] = state.unit === 'day' ? t[0] * BASE.sol[d] : t[0];
+      let v = score(a);
+      ds[d] = v;
+      if (!v.n) continue;
+      for (const op of a) ops.push(op);
+      if (v.p > 0) green++;
+      if (v.p < 0) red++;
+      what += v.wo;
+      if (v.p < 0 && v.wo > 1e-10) recovered++;
+    }
+    const t = score(ops),
+      streak = streaks(ds, days);
+    return {
+      r,
+      ds,
+      t,
+      green,
+      red,
+      what,
+      recovered,
+      streak,
+      longest: streak.win.length,
+      ending: streak.tail.length,
+    };
+  }
+  function streaks(ds, days) {
+    const best = { win: [], loss: [], tail: [], greens: [] };
+    let span = [],
+      kind = '';
+    for (const d of days) {
+      const t = ds[d],
+        next = !t?.n || !t.p ? '' : t.p > 0 ? 'win' : 'loss';
+      if (next !== kind || !next || (span.length && add(span.at(-1), 1) !== d)) span = [];
+      kind = next;
+      if (!kind) continue;
+      if (kind === 'win' && !span.length) best.greens.push(span);
+      span.push(d);
+      if (span.length > best[kind].length) best[kind] = span.slice();
+    }
+    if (kind === 'win') best.tail = span;
+    return best;
+  }
+
+  function aggregate(rows) {
+    const totals = rows.reduce(
+      (s, { t }) => {
+        for (const key of ['p', 'native', 'c', 'n', 'w']) s[key] += t[key];
+        return s;
+      },
+      { p: 0, native: 0, c: 0, n: 0, w: 0 },
+    );
+    totals.p = +totals.p.toFixed(11);
+    totals.native = +totals.native.toFixed(12);
+    totals.ret = totals.c ? (100 * totals.native) / totals.c : null;
+    return totals;
+  }
+  return { score, calc, streaks, aggregate };
+}
+if (typeof module !== 'undefined') module.exports = createAnalytics;

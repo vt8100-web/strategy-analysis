@@ -1,0 +1,146 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { runInNewContext } = require('node:vm');
+const createAnalytics = require('../src/analytics.js');
+require('../src/data.js');
+
+const read = (path) => readFileSync(join(__dirname, '..', path), 'utf8');
+const add = (day, n) => new Date(Date.parse(day + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+const dates = (count) => Array.from({ length: count }, (_, i) => add('2024-02-28', i));
+const close = (pnl, cost = 1) => [pnl, cost, '12:00:00', '', ''];
+const near = (actual, expected) =>
+  assert.ok(Math.abs(actual - expected) < 1e-9, actual + ' differs from ' + expected);
+
+function evaluate(base, unit) {
+  const { calc, aggregate } = createAnalytics(base, { unit }, add);
+  const days = Object.keys(base.sol).sort();
+  const rows = base.rows.map((row) => calc(row, days));
+  return aggregate(rows);
+}
+
+test('A positive SOL return can coincide with a loss at daily USD prices', () => {
+  const [a, b] = dates(2);
+  const base = {
+    rate: 120,
+    sol: { [a]: 50, [b]: 300 },
+    rows: [{ days: { [a]: [close(0.2, 0.5)], [b]: [close(-0.1, 1.5)] } }],
+  };
+  const daily = evaluate(base, 'day');
+  near(daily.p, -20); // +$10 on the first day and -$30 on the second.
+  near(daily.native, 0.1);
+  near(daily.c, 2);
+  near(daily.ret, 5);
+  const fixed = evaluate(base, 'USD');
+  near(fixed.p * base.rate, 12); // Fixed USD is converted once at display time.
+  near(fixed.ret, daily.ret);
+  near(evaluate(base, 'SOL').p, 0.1);
+});
+
+test('Return weights allocated cost and win rate counts every close, including flat exits', () => {
+  const { calc, aggregate } = createAnalytics({}, { unit: 'SOL' }, add);
+  const [a] = dates(1);
+  const first = calc({ days: { [a]: [close(0.1, 0.1)] } }, [a]);
+  const second = calc({ days: { [a]: [close(-0.3, 0.7), close(0, 0.2)] } }, [a]);
+  const total = aggregate([first, second]);
+  near(first.t.ret, 100);
+  near(second.t.ret, -100 / 3);
+  near(total.c, 1);
+  near(total.ret, -20);
+  near(total.p, -0.2);
+  assert.equal(total.n, 3);
+  assert.equal(total.w, 1);
+  assert.equal(second.t.loss, 1);
+  assert.equal(second.t.rate, 0);
+  near(total.w / total.n, 1 / 3);
+});
+
+test('No activity has no return or win rate, distinct from a flat close', () => {
+  const { calc, aggregate } = createAnalytics({}, { unit: 'SOL' }, add);
+  const [a, b] = dates(2);
+  const result = calc({ days: { [b]: [close(0)] } }, [a, b]);
+  assert.equal(result.ds[a].n, 0);
+  assert.equal(result.ds[a].ret, null);
+  assert.equal(result.ds[a].rate, null);
+  assert.equal(result.ds[b].ret, 0);
+  assert.equal(result.ds[b].rate, 0);
+  assert.equal(result.green + result.red, 0);
+  assert.equal(aggregate([]).ret, null);
+});
+
+test('Loss Impact removes just one worst close per day and never revises actual totals', () => {
+  const { calc, aggregate } = createAnalytics({}, { unit: 'SOL' }, add);
+  const days = dates(4);
+  const [a, b, c, d] = days;
+  const result = calc(
+    {
+      days: {
+        [a]: [close(-0.07), close(-0.07), close(0.09)],
+        [b]: [close(-0.1), close(-0.02), close(0.02)],
+        [c]: [close(0.1), close(-0.04)],
+        [d]: [close(0.01)],
+      },
+    },
+    days,
+  );
+  near(result.ds[a].p, -0.05);
+  near(result.ds[a].wo, 0.02);
+  near(result.ds[b].wo, 0);
+  near(result.ds[c].wo, 0.1);
+  near(result.ds[d].wo, 0.01);
+  assert.equal(result.recovered, 1);
+  near(result.what, 0.13);
+  near(aggregate([result]).p, -0.08);
+  assert.equal(result.t.n, 9);
+});
+
+test('Calendar streaks preserve tied runs and stop at empty, flat or omitted dates', () => {
+  const { calc, streaks } = createAnalytics({}, { unit: 'SOL' }, add);
+  const days = dates(10); // Crosses leap day and the start of March.
+  const values = [1, 2, 0, -1, -2, null, 1, 1, 0, 1];
+  const data = {};
+  values.forEach((v, i) => {
+    if (v != null) data[days[i]] = [close(v)];
+  });
+  const result = calc({ days: data }, days);
+  assert.deepEqual(result.streak.greens, [days.slice(0, 2), days.slice(6, 8), days.slice(9)]);
+  assert.deepEqual(result.streak.loss, days.slice(3, 5));
+  assert.equal(result.longest, 2);
+  assert.equal(result.ending, 1);
+  assert.equal(result.green, 5);
+  assert.equal(result.red, 2);
+  const skipped = streaks(result.ds, [days[0], days[1], days[6]]);
+  assert.deepEqual(skipped.tail, [days[6]]);
+  assert.deepEqual(streaks(result.ds, days.slice(0, 6)).tail, []);
+});
+
+test('Published examples reproduce the documented SOL, fixed USD and daily USD totals', () => {
+  for (const path of ['examples/trades.csv', 'examples/portfolio.json']) {
+    const { BASE } = StrategyData.toBase(StrategyData.parse(read(path)));
+    const sol = evaluate(BASE, 'SOL');
+    assert.equal(sol.n, 8);
+    assert.equal(sol.w, 5);
+    near(sol.c, 1.4);
+    near(sol.p, 0.09);
+    near(sol.ret, (100 * 0.09) / 1.4);
+    near(evaluate(BASE, 'USD').p * BASE.rate, 10.8);
+    near(evaluate(BASE, 'day').p, 10);
+  }
+});
+
+test('The built-in demo reconciles active and archived records over all 36 dates', () => {
+  // Only the bundled, synthetic demo script runs here. Imports are always parsed as data.
+  const { BASE } = runInNewContext(read('src/demo.js') + '\nmakeDemo()');
+  assert.equal(BASE.rows.length, 12);
+  assert.equal(BASE.rows.filter((row) => row.arch).length, 4);
+  assert.equal(Object.keys(BASE.sol).length, 36);
+  const totals = evaluate(BASE, 'SOL');
+  assert.equal(totals.n, 1371);
+  assert.equal(totals.w, 661);
+  near(totals.p, -2.964708);
+  near(totals.c, 268.47);
+  near(totals.ret, (-100 * 2.964708) / 268.47);
+});
