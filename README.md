@@ -33,7 +33,7 @@ In **Ranking**, set **Min. days** and **Min. trades** to compare strategies with
 
 Gold, silver and bronze follow positive net PnL in the filtered group. Ties share a place. Row numbers follow the current sort order. Select a medal card to inspect its trades. The PNG export uses the visible columns and the current selection.
 
-In **Loss Impact**, click a heading to sort and click again to reverse the order. **Worst loss** shows the largest loss first, **Without loss** shows the highest hypothetical profit first, and **Wins** sorts by win rate. **Save image** keeps that order. **Ranking** has its own sort order.
+In **Trade Impact**, select a heading to sort and select it again to reverse the order. **Save image** keeps that order. **Ranking** has its own sort order.
 
 The screenshots below use fictional strategies and prices. Click a daily cell to inspect its closes.
 
@@ -49,9 +49,13 @@ The screenshots below use fictional strategies and prices. Click a daily cell to
 
 Awards highlight the highest positive net PnL, highest win rate, smallest maximum drawdown and longest green streak among the strategies shown. Check the number of shared dates and closes before drawing conclusions. A lead on a few dates may disappear over a longer period.
 
-### Loss Impact
+### Trade Impact
 
-Search by token symbol or exact address and set a minimum worst loss and a minimum number of closes per strategy and day. The two totals compare the matching results with the same results after removing each day's worst close for each strategy. This is a hypothetical calculation. Changing units clears the loss threshold.
+Each row represents one strategy on one day. Choose **Without worst loss**, **Without best win** or **Without both**. Only one close is removed per extreme, even if amounts tie. Select the strategy to inspect the excluded closes. This simulation leaves the original trades intact.
+
+**Only reversals** shows switches between profit and loss. A break-even result never counts as a reversal. **All results** includes every day with closes. A dash in the simulated column means a required win or loss is missing or no closes would remain. Both PnL totals include only comparable rows.
+
+Search the excluded trades by token symbol or address. **More filters** lets you require a minimum number of closes before the simulation or a minimum absolute value per excluded close. With **Without both**, each excluded amount must meet the minimum. Changing currency clears the amount. Changing the scenario clears the token and amount.
 
 ## Read the numbers
 
@@ -102,9 +106,13 @@ El **PnL del período** abarca el rango elegido. El **PnL visible** corresponde 
 
 Los premios destacan el mayor PnL positivo, el mejor porcentaje de aciertos, la menor caída máxima y la racha verde más larga entre las estrategias visibles. Revisa cuántas fechas y cierres sustentan la comparación. Evita extrapolar una ventaja de pocos días.
 
-### Impacto de pérdidas
+### Impacto
 
-Busca un símbolo o una dirección completa y filtra por pérdida mínima y número de cierres por estrategia y día. Los dos totales comparan el resultado registrado con el hipotético al retirar el peor cierre de cada estrategia en cada fecha. Al cambiar la unidad se borra el importe mínimo.
+Cada fila representa una estrategia en una fecha. Elige **Sin la mayor pérdida**, **Sin la mayor ganancia** o **Sin ambas**. Si hay empates, se excluye un solo cierre por extremo. Pulsa la estrategia para identificar los cierres excluidos. La simulación conserva el historial original.
+
+**Solo cambios de signo** muestra los casos que pasan de ganancia a pérdida o viceversa. Los empates a cero quedan fuera. **Todos los resultados** incluye cada día con cierres. Una raya en el PnL simulado indica que falta una ganancia o una pérdida necesaria, o que no quedarían cierres. Los dos totales suman únicamente filas comparables.
+
+Busca por símbolo o dirección de los cierres excluidos. En **Más filtros** puedes exigir un mínimo de cierres antes de simular o un importe mínimo por cierre excluido. En **Sin ambas**, la pérdida y la ganancia deben alcanzar ese importe por separado. Al cambiar de unidad se borra el importe. Al cambiar de escenario se borran la búsqueda de moneda y el importe.
 
 ## Contributing
 

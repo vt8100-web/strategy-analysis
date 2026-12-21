@@ -431,7 +431,7 @@ test('Shared-token series use the filtered model currency without double convers
 });
 
 test('Loss Impact removes just one worst close per day and never revises actual totals', () => {
-  const { calc, aggregate } = createAnalytics({}, { unit: 'SOL' }, add);
+  const { calc, aggregate, tradeImpact } = createAnalytics({}, { unit: 'SOL' }, add);
   const days = dates(4);
   const [a, b, c, d] = days;
   const result = calc(
@@ -451,9 +451,133 @@ test('Loss Impact removes just one worst close per day and never revises actual 
   near(result.ds[c].wo, 0.1);
   near(result.ds[d].wo, 0.01);
   assert.equal(result.recovered, 1);
+  const impact = tradeImpact([result], days, 'loss');
+  assert.deepEqual(
+    impact.filter((x) => x.reversal).map((x) => x.d),
+    [a],
+  );
+  for (const x of impact) assert.equal(x.simulated, x.worst ? x.t.wo : null);
   near(result.what, 0.13);
   near(aggregate([result]).p, -0.08);
   assert.equal(result.t.n, 9);
+});
+
+test('Trade Impact visits every active strategy by descending date and input order without mutation', () => {
+  const { calc, tradeImpact } = createAnalytics({}, { unit: 'SOL' }, add);
+  const days = dates(5);
+  const [a, b, c, d, e] = days;
+  const rows = [
+    calc({ id: 9, days: { [a]: [close(0)], [c]: [close(1), close(-2)], [d]: [close(1)] } }, days),
+    calc({ id: 1, days: { [b]: [], [c]: [close(2)], [e]: [close(-1)] } }, days),
+  ];
+  const period = [b, a, e, c, c, add(e, 1)];
+  const before = structuredClone({ rows, period });
+  for (const mode of ['loss', 'win', 'both']) {
+    const result = tradeImpact(rows, period, mode);
+    assert.deepEqual(
+      result.map(({ r, d }) => [r.id, d]),
+      [
+        [1, e],
+        [9, c],
+        [1, c],
+        [9, a],
+      ],
+    );
+    assert.equal(result[1].r, rows[0].r);
+    assert.equal(result[1].t, rows[0].ds[c]);
+  }
+  assert.deepEqual({ rows, period }, before);
+  assert.deepEqual(tradeImpact([], period, 'win'), []);
+  assert.deepEqual(tradeImpact(rows, [], 'both'), []);
+  assert.throws(() => tradeImpact(rows, days, 'unknown'), RangeError);
+});
+
+test('Both extremes always identify the first matching close and exclude exactly one tied value', () => {
+  const { calc, tradeImpact } = createAnalytics({}, { unit: 'SOL' }, add);
+  const [d] = dates(1);
+  const ops = [close(1), close(-4), close(3), close(-4), close(3)];
+  const row = calc({ days: { [d]: ops } }, [d]);
+  for (const [mode, expected, reversal] of [
+    ['loss', 3, true],
+    ['win', -4, false],
+    ['both', 0, false],
+  ]) {
+    const [item] = tradeImpact([row], [d], mode);
+    assert.equal(item.worst, ops[1]);
+    assert.equal(item.best, ops[2]);
+    assert.equal(item.simulated, expected);
+    assert.equal(item.reversal, reversal);
+  }
+});
+
+test('Missing extremes and no remaining closes differ from an actual flat result', () => {
+  const { calc, tradeImpact } = createAnalytics({}, { unit: 'SOL' }, add);
+  const [d] = dates(1);
+  for (const [values, loss, win, both] of [
+    [[1], null, null, null],
+    [[-1], null, null, null],
+    [[0], null, null, null],
+    [[0, 0, 0], null, null, null],
+    [[-1, -2, -3], -3, null, null],
+    [[1, 2, 3], null, 3, null],
+    [[-1, 0], 0, null, null],
+    [[1, 0], null, 0, null],
+    [[-1, 1], 1, -1, null],
+    [[-1, 1, 0], 1, -1, 0],
+    [[-10, -0.3, 0.1, 0.2, 5], 5, -10, 0],
+  ]) {
+    const ops = values.map((v) => close(v));
+    const row = calc({ days: { [d]: ops } }, [d]);
+    for (const [mode, expected] of Object.entries({ loss, win, both })) {
+      const [item] = tradeImpact([row], [d], mode);
+      assert.equal(item.worst === null, !values.some((v) => v < 0));
+      assert.equal(item.best === null, !values.some((v) => v > 0));
+      assert.equal(item.simulated, expected);
+      if (!expected || !item.t.p) assert.equal(item.reversal, false);
+    }
+  }
+});
+
+test('Trade Impact keeps SOL for fixed USD and uses daily prices for both reversal directions', () => {
+  const days = dates(2);
+  const [a, b] = days;
+  const base = { rate: 80, sol: { [a]: 50, [b]: 120 } };
+  for (const unit of ['SOL', 'fixed', 'day']) {
+    const { calc, tradeImpact } = createAnalytics(base, { unit }, add);
+    const row = calc(
+      {
+        days: {
+          [a]: [close(-0.8), close(0.3), close(0.1)],
+          [b]: [close(0.8), close(-0.3), close(-0.1)],
+        },
+      },
+      days,
+    );
+    const [green, red] = tradeImpact([row], days, 'both');
+    assert.equal(red.simulated, unit === 'day' ? 5 : 0.1);
+    assert.equal(green.simulated, unit === 'day' ? -12 : -0.1);
+    assert.equal(red.reversal, true);
+    assert.equal(green.reversal, true);
+    const [withoutBest] = tradeImpact([row], days, 'win');
+    assert.equal(withoutBest.simulated, unit === 'day' ? -48 : -0.4);
+    assert.equal(withoutBest.reversal, true);
+    const [, withoutWorst] = tradeImpact([row], days, 'loss');
+    assert.equal(withoutWorst.simulated, unit === 'day' ? 20 : 0.4);
+    assert.equal(withoutWorst.reversal, true);
+  }
+});
+
+test('Trade reversals require a strict sign change above the existing tolerance', () => {
+  const { calc, tradeImpact } = createAnalytics({}, { unit: 'SOL' }, add);
+  const [d] = dates(1);
+  for (const sign of [1, -1]) {
+    for (const value of [1e-11, 1e-10, 1.1e-10]) {
+      const row = calc({ days: { [d]: [close(-sign), close(sign * value)] } }, [d]);
+      const [item] = tradeImpact([row], [d], sign === 1 ? 'loss' : 'win');
+      assert.equal(item.simulated, sign * value);
+      assert.equal(item.reversal, value > 1e-10);
+    }
+  }
 });
 
 test('Calendar streaks preserve tied runs and stop at empty, flat or omitted dates', () => {

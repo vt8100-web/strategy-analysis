@@ -240,6 +240,41 @@ function createAnalytics(BASE, state, add) {
     return { cumulative, daily, drawdown, maxDrawdown };
   }
 
+  function tradeImpact(rows, period, mode) {
+    if (!['loss', 'win', 'both'].includes(mode)) throw new RangeError('Unknown trade impact mode');
+    const removeLoss = mode !== 'win',
+      removeWin = mode !== 'loss',
+      removed = mode === 'both' ? 2 : 1,
+      result = [];
+    for (const d of [...new Set(period)].sort().reverse()) {
+      for (const { r, ds } of rows) {
+        const t = ds[d];
+        if (!t?.n) continue;
+        const ops = r.days[d];
+        // Use the first index so tied closes stay in their original order and only one is removed.
+        const low = t.low < 0 ? ops.findIndex((op) => op[5] === t.low) : -1;
+        const high = t.high > 0 ? ops.findIndex((op) => op[5] === t.high) : -1;
+        const worst = low < 0 ? null : ops[low];
+        const best = high < 0 ? null : ops[high];
+        let simulated = null;
+        if (t.n > removed && (!removeLoss || worst) && (!removeWin || best)) {
+          // Sum the remaining closes before rounding, including any actual zero closes.
+          let pnl = 0;
+          for (let i = 0; i < ops.length; i++) {
+            if ((removeLoss && i === low) || (removeWin && i === high)) continue;
+            pnl += ops[i][5];
+          }
+          simulated = +pnl.toFixed(11);
+          if (Object.is(simulated, -0)) simulated = 0;
+        }
+        const reversal =
+          simulated !== null && ((t.p < 0 && simulated > 1e-10) || (t.p > 0 && simulated < -1e-10));
+        result.push({ r, d, t, worst, best, simulated, reversal });
+      }
+    }
+    return result;
+  }
+
   return {
     score,
     calc,
@@ -251,6 +286,7 @@ function createAnalytics(BASE, state, add) {
     podiumPlaces,
     compareGroup,
     compareSeries,
+    tradeImpact,
   };
 }
 if (typeof module !== 'undefined') module.exports = createAnalytics;

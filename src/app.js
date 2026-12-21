@@ -148,6 +148,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     podiumPlaces,
     compareGroup,
     compareSeries,
+    tradeImpact,
   } = createAnalytics(BASE, state, add);
   const unitName = () => (state.unit === 'SOL' ? 'SOL' : 'USD'),
     price = (d) => (BASE.sol[d] ? '$' + BASE.sol[d].toFixed(2) : '—'),
@@ -743,7 +744,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
         render();
       }
       if (q.unit) {
-        if (state.unit !== q.unit) state.impactFilters.minLoss = 0;
+        if (state.unit !== q.unit) state.impactFilters.minAmount = 0;
         state.unit = q.unit;
         render();
       }
@@ -846,7 +847,10 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       : baseRows.slice().sort(isM ? tableCompare : (a, b) => stSort(b) - stSort(a) || a.r.id - b.r.id);
     visible = isM && !runs ? rows.filter((x) => displayed.some((d) => x.ds[d].n)) : rows;
     $('impactBar').hidden = !impact;
-    impactRows = impact ? sortImpact(applyImpactFilters(flips())) : [];
+    $('impactModes').hidden = !impact;
+    impactRows = impact
+      ? sortImpact(applyImpactFilters(tradeImpact(rows, period, state.impactFilters.mode)))
+      : [];
     if (rank) rankAwards = podiumPlaces(rows);
     $('from').value = state.start;
     $('to').value = state.end;
@@ -897,7 +901,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
           ? identifier(rows[0].r) + ' · ' + name(rows[0].r)
           : T('Días por mayoría de estrategias', 'Days by majority outcome')
         : impact
-          ? T('De rojo a verde al excluir un cierre', 'From loss to profit without the worst trade')
+          ? ''
           : T('Resultados del período', 'Period results');
     if (runs) $('where').innerHTML = runTitle();
     else if (isM && pages.length > 1)
@@ -941,10 +945,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
               'Each date shows profitable strategies out of those with closes, Fear &amp; Greed, and SOL in USD. Color follows the majority. Select a date for details.',
             )
         : impact
-          ? T(
-              'Cada fila muestra un día que habría pasado a ganancia sin su peor cierre. Selecciona una columna para ordenar o una estrategia para ver sus cierres.',
-              'Each row shows a day that would have turned profitable without its worst loss. Select a heading to sort or a strategy to inspect its trades.',
-            )
+          ? impactNote()
           : T(
               'La última columna cuenta los días en que, al quitar la mayor pérdida, el resultado habría pasado de rojo a verde.',
               'The last column counts days that would turn profitable without the worst loss.',
@@ -973,8 +974,9 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
             fmtRate() +
             T(' USD/SOL al corte original.', ' USD/SOL · Fixed reference.')) +
       T(
-        ' &nbsp; — Sin cierres &nbsp; · &nbsp; H = histórica &nbsp; · &nbsp; * Día parcial',
-        ' &nbsp; — No closes &nbsp; · &nbsp; H = archived &nbsp; · &nbsp; * Partial day',
+        (impact ? '' : ' &nbsp; — Sin cierres') +
+          ' &nbsp; · &nbsp; H = histórica &nbsp; · &nbsp; * Día parcial',
+        (impact ? '' : ' &nbsp; — No closes') + ' &nbsp; · &nbsp; H = archived &nbsp; · &nbsp; * Partial day',
       );
     $('advanced').hidden = !isM;
     $('advancedControls').hidden = !isM || $('advanced').getAttribute('aria-expanded') !== 'true';
@@ -2000,28 +2002,77 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
   }
 
   function resetImpactFilters() {
-    return { token: '', minTrades: 0, minLoss: 0, unit: null };
+    return { mode: 'loss', show: 'flips', open: false, token: '', minTrades: 0, minAmount: 0, unit: null };
   }
+  const resetImpactSort = () => ({ by: 'date', dir: -1 });
+  state.impactSort = resetImpactSort();
+  state.impactFilters = resetImpactFilters();
+  const impactModeLabel = (mode) =>
+    ({
+      loss: T('Sin la mayor pérdida', 'Without worst loss'),
+      win: T('Sin la mayor ganancia', 'Without best win'),
+      both: T('Sin ambas', 'Without both'),
+    })[mode];
 
   function setupImpactFilters() {
+    const modes = document.createElement('div');
+    modes.id = 'impactModes';
+    modes.hidden = true;
+    modes.setAttribute('role', 'group');
+    modes.setAttribute('aria-label', T('Simulación por estrategia y día', 'Simulation per strategy per day'));
+    modes.innerHTML = ['loss', 'win', 'both']
+      .map(
+        (m) =>
+          `<button type="button" data-impact-mode="${m}"><span aria-hidden="true">${m === 'loss' ? '↘' : m === 'win' ? '↗' : '↕'}</span>${impactModeLabel(m)}</button>`,
+      )
+      .join('');
+    $('where').before(modes);
+    for (const button of modes.children) {
+      button.onclick = () => {
+        const mode = button.dataset.impactMode,
+          f = state.impactFilters;
+        if (mode === f.mode) return;
+        remember();
+        Object.assign(f, { mode, token: '', minAmount: 0 });
+        if (['low', 'high'].includes(state.impactSort.by)) state.impactSort = resetImpactSort();
+        render();
+      };
+    }
     const bar = document.createElement('div');
     bar.id = 'impactBar';
     bar.hidden = true;
     const tokenHint = T('Moneda o dirección', 'Token or address');
-    bar.innerHTML = `<div class="impactInputs" role="group" aria-label="${T('Filtros de impacto', 'Loss impact filters')}">
-      <input id="impactToken" type="search" maxlength="256" autocomplete="off" spellcheck="false" aria-label="${tokenHint}" placeholder="${tokenHint}" title="${T('Moneda del peor cierre. Las direcciones distinguen mayúsculas.', 'Worst trade token. Addresses are case-sensitive.')}">
-      <label title="${T('Cierres de la estrategia ese día', 'Strategy closes on that day')}">${T('Mín. cierres', 'Min. trades')}
-        <input id="impactMinTrades" type="number" min="0" step="1" inputmode="numeric" placeholder="0"></label>
-      <label title="${T('Importe de la peor pérdida del día. Usa un número positivo.', 'Size of the worst loss that day. Enter a positive amount.')}"><span>${T('Pérdida mín.', 'Min. loss')} <span id="impactLossUnit"></span></span>
-        <input id="impactMinLoss" type="number" min="0" step="any" inputmode="decimal" placeholder="0"></label>
+    bar.innerHTML = `<div class="impactInputs" role="group" aria-label="${T('Filtros de impacto', 'Trade impact filters')}">
+      <label class="impactShow">${T('Mostrar', 'Show')}
+        <select id="impactShow"><option value="flips">${T('Solo cambios de signo', 'Only reversals')}</option><option value="all">${T('Todos los resultados', 'All results')}</option></select>
+      </label>
+      <input id="impactToken" type="search" maxlength="256" autocomplete="off" spellcheck="false" aria-label="${tokenHint}" placeholder="${tokenHint}" title="${T('Busca la moneda del cierre excluido. La dirección distingue mayúsculas.', 'Search the excluded token. Addresses are case-sensitive.')}">
+      <button id="impactMore" type="button" aria-expanded="false" aria-controls="impactAdvanced">${T('Más filtros', 'More filters')}<span id="impactBadge"></span><span aria-hidden="true">⌄</span></button>
       <button id="impactClear" type="button">${T('Limpiar', 'Clear')}</button>
     </div>
     <div class="impactTotals" role="status" aria-atomic="true">
       <span>${T('Casos', 'Cases')} <b id="impactCount"></b></span>
       <span>${T('PnL real', 'Actual PnL')} <b id="impactActual"></b></span>
-      <span title="${T('Suma sin el peor cierre de cada caso visible', 'Total without the worst trade in each visible case')}">${T('PnL simulado', 'Simulated PnL')} <b id="impactSimulated"></b></span>
+      <span>${T('PnL simulado', 'Simulated PnL')} <b id="impactSimulated"></b></span>
+    </div>
+    <div id="impactAdvanced" hidden>
+      <div><label for="impactMinTrades">${T('Cierres por estrategia ese día', 'Closes per strategy that day')}</label>
+        <input id="impactMinTrades" type="number" min="0" step="1" inputmode="numeric" aria-describedby="impactTradesHelp" placeholder="${T('Todos', 'Any')}">
+        <small id="impactTradesHelp">${T('Con 5 solo verás días en que esa estrategia tuvo 5 cierres o más.', 'Enter 5 to see only days when that strategy had at least 5 closes.')}</small></div>
+      <div><label for="impactMinLoss"><span id="impactThreshold"></span> · <span id="impactLossUnit"></span></label>
+        <input id="impactMinLoss" type="number" min="0" step="any" inputmode="decimal" aria-describedby="impactAmountHelp" placeholder="${T('Sin mínimo', 'Any')}">
+        <small id="impactAmountHelp"></small></div>
     </div>`;
     $('note').before(bar);
+    $('impactShow').onchange = () => {
+      remember();
+      state.impactFilters.show = $('impactShow').value;
+      render();
+    };
+    $('impactMore').onclick = () => {
+      state.impactFilters.open = !state.impactFilters.open;
+      impactDisclosure();
+    };
     const token = $('impactToken');
     token.oninput = token.onchange = () => {
       if (token.value === state.impactFilters.token) return;
@@ -2030,7 +2081,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     };
     for (const [id, key] of [
       ['impactMinTrades', 'minTrades'],
-      ['impactMinLoss', 'minLoss'],
+      ['impactMinLoss', 'minAmount'],
     ]) {
       const input = $(id);
       input.oninput = input.onchange = () => {
@@ -2046,143 +2097,247 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       };
     }
     $('impactClear').onclick = () => {
-      state.impactFilters = resetImpactFilters();
+      Object.assign(state.impactFilters, { token: '', minTrades: 0, minAmount: 0 });
       render();
       token.focus({ preventScroll: true });
     };
   }
 
-  function applyImpactFilters(cases) {
+  function impactDisclosure() {
+    const f = state.impactFilters;
+    $('impactMore').setAttribute('aria-expanded', String(f.open));
+    $('impactAdvanced').hidden = !f.open;
+    const count = Number(!!f.minTrades) + Number(!!f.minAmount);
+    $('impactBadge').textContent = count || '';
+    $('impactMore').classList.toggle('isSet', !!count);
+  }
+
+  function impactExtremes(item) {
+    const { mode } = state.impactFilters;
+    if (mode === 'both') return [item.worst, item.best];
+    return [mode === 'win' ? item.best : item.worst];
+  }
+  const tokenLabel = (token) => (token ? token[3] || token[2] + ' CT' : '—');
+  const impactTokens = (item) => impactExtremes(item).map(tokenLabel).join(' / ');
+
+  function applyImpactFilters(days) {
     const f = state.impactFilters;
     if (f.unit !== state.unit) {
-      f.minLoss = 0;
+      f.minAmount = 0;
       f.unit = state.unit;
     }
+    for (const b of $('impactModes').children)
+      b.setAttribute('aria-pressed', String(b.dataset.impactMode === f.mode));
+    $('impactShow').value = f.show;
+    impactDisclosure();
+    $('impactThreshold').textContent = {
+      loss: T('Pérdida de al menos', 'Loss of at least'),
+      win: T('Ganancia de al menos', 'Win of at least'),
+      both: T('Cada cierre excluido de al menos', 'Minimum size of each excluded close'),
+    }[f.mode];
     $('impactLossUnit').textContent = unitName();
+    const example = state.unit === 'SOL' ? '0.1 SOL' : '5 USD';
+    $('impactAmountHelp').textContent =
+      f.mode === 'both'
+        ? T(
+            `Con ${example}, tanto la pérdida como la ganancia deben alcanzar ese importe.`,
+            `With ${example}, both the loss and the win must reach that amount.`,
+          )
+        : T(
+            `Con ${example} filtras por el importe de un solo cierre, sin signo.`,
+            `Enter ${example} to filter by the size of a single close. Use a positive value.`,
+          );
     if ($('impactToken').value !== f.token) $('impactToken').value = f.token;
     if (document.activeElement !== $('impactMinTrades')) $('impactMinTrades').value = f.minTrades || '';
-    if (document.activeElement !== $('impactMinLoss')) $('impactMinLoss').value = f.minLoss || '';
-    $('impactClear').disabled = !(f.token || f.minTrades || f.minLoss);
-
+    if (document.activeElement !== $('impactMinLoss')) $('impactMinLoss').value = f.minAmount || '';
+    $('impactClear').disabled = !(f.token || f.minTrades || f.minAmount);
     const query = f.token.trim(),
-      symbol = query.toLowerCase(),
-      // Fixed USD uses native SOL until display. Daily USD is converted in calc().
-      rate = state.unit === 'USD' ? BASE.rate : 1;
-    const filtered = cases.filter(({ t, token }) => {
-      if (t.n < f.minTrades) return false;
-      if (query && !(token[3] || '').toLowerCase().includes(symbol) && !(token[4] || '').includes(query))
+      symbol = query.toLowerCase();
+    const rate = state.unit === 'USD' ? BASE.rate : 1;
+    const cases = f.show === 'all' ? days : days.filter((x) => x.reversal);
+    const filtered = cases.filter((item) => {
+      if (item.t.n < f.minTrades) return false;
+      const ops = impactExtremes(item);
+      if (
+        query &&
+        !ops.some(
+          (op) => op && ((op[3] || '').toLowerCase().includes(symbol) || (op[4] || '').includes(query)),
+        )
+      )
         return false;
-      const loss = Math.abs(t.low) * rate;
-      return loss >= f.minLoss || f.minLoss - loss <= Number.EPSILON * f.minLoss;
+      return (
+        !f.minAmount ||
+        ops.every((op) => op && Math.abs(op[5]) * rate >= f.minAmount - Number.EPSILON * f.minAmount)
+      );
     });
 
-    const total = (key) =>
-      filtered.length ? amount(+filtered.reduce((sum, { t }) => sum + t[key], 0).toFixed(11)) : '—';
+    // A missing counterfactual must not change the population of either total.
+    const comparable = filtered.filter((item) => item.simulated != null);
     $('impactCount').textContent = fmt(filtered.length) + ' / ' + fmt(cases.length);
-    $('impactActual').textContent = total('p');
-    $('impactSimulated').textContent = total('wo');
-    $('impactActual').classList.toggle('down', !!filtered.length);
-    $('impactSimulated').classList.toggle('up', !!filtered.length);
+    for (const [id, read] of [
+      ['impactActual', (x) => x.t.p],
+      ['impactSimulated', (x) => x.simulated],
+    ]) {
+      const total = comparable.length ? +comparable.reduce((s, x) => s + read(x), 0).toFixed(11) : null;
+      $(id).textContent = amount(total);
+      $(id).className = cls(total);
+    }
     return filtered;
   }
 
-  function flips() {
-    const result = [];
-    for (const d of period.slice().reverse()) {
-      for (const x of rows) {
-        const t = x.ds[d];
-        if (t.p < 0 && t.wo > 1e-10)
-          result.push({ r: x.r, d, t, token: x.r.days[d].find((z) => z[5] === t.low) });
-      }
-    }
-    return result;
+  function impactNote() {
+    const { mode, show } = state.impactFilters;
+    const n = impactRows.filter((x) => x.simulated !== null).length;
+    const intro = T(
+      'Cada fila corresponde a una estrategia en un día.',
+      'Each row covers one strategy on one day.',
+    );
+    const rule =
+      mode === 'both'
+        ? T(
+            'Se quitan una pérdida y una ganancia, las mayores de ese día.',
+            'The simulation removes the largest loss and the largest win that day.',
+          )
+        : mode === 'loss'
+          ? T(
+              'Se quita solo el cierre de mayor pérdida.',
+              'The simulation removes only the largest losing close.',
+            )
+          : T(
+              'Se quita solo el cierre de mayor ganancia.',
+              'The simulation removes only the largest winning close.',
+            );
+    const hint =
+      show === 'all'
+        ? T(
+            `Los totales incluyen ${fmt(n)} casos comparables. — Falta un cierre requerido o no quedarían cierres.`,
+            `Totals include ${fmt(n)} comparable cases. — A required close is missing or no closes would remain.`,
+          )
+        : T(
+            'Solo se muestran los cambios entre pérdida y ganancia.',
+            'Only switches between loss and profit are shown.',
+          );
+    return [intro, rule, hint].join(' ');
   }
-  const resetImpactSort = () => ({ by: 'date', dir: -1 });
-  state.impactSort = resetImpactSort();
-  state.impactFilters = resetImpactFilters();
-  const tokenLabel = (token) => token[3] || token[2] + ' CT';
-  const impactDefs = () => [
-    ['name', T('Estrategia', 'Strategy'), (x) => x.r.name, 360],
-    ['date', T('Fecha', 'Date'), (x) => x.d, 150],
-    ['fg', 'F&G', (x) => fg(x.d), 100],
-    ['sol', 'SOL / USD', (x) => BASE.sol[x.d], 130],
-    ['w', T('Aciertos', 'Wins'), (x) => x.t.rate, 160],
-    ['p', 'PnL ' + unitName(), (x) => x.t.p, 160],
-    ['token', T('Moneda', 'Token'), (x) => tokenLabel(x.token), 180],
-    ['low', T('Peor cierre', 'Worst loss'), (x) => x.t.low, 145],
-    ['wo', T('Sin ese cierre', 'Without loss'), (x) => x.t.wo, 160],
-  ];
+
+  function impactDefs() {
+    const { mode } = state.impactFilters;
+    return [
+      ['name', T('Estrategia', 'Strategy'), (x) => x.r.name, 360],
+      ['date', T('Fecha', 'Date'), (x) => x.d, 150],
+      ['fg', 'F&G', (x) => fg(x.d), 85],
+      ['sol', 'SOL / USD', (x) => BASE.sol[x.d] ?? null, 130],
+      ['w', T('Aciertos', 'Wins'), (x) => x.t.rate, 155],
+      ['p', 'PnL ' + unitName(), (x) => x.t.p, 145],
+      [
+        'token',
+        mode === 'both' ? T('Monedas − / +', 'Tokens − / +') : T('Moneda', 'Token'),
+        (x) => (impactExtremes(x).some(Boolean) ? impactTokens(x) : null),
+        mode === 'both' ? 240 : 180,
+      ],
+      ...(mode === 'win'
+        ? []
+        : [['low', T('Mayor pérdida', 'Worst loss'), (x) => x.worst?.[5] ?? null, 166]]),
+      ...(mode === 'loss'
+        ? []
+        : [['high', T('Mayor ganancia', 'Best win'), (x) => x.best?.[5] ?? null, 172]]),
+      ['wo', T('PnL simulado', 'Simulated PnL'), (x) => x.simulated, 180],
+    ];
+  }
   function sortImpact(list) {
     const { by, dir } = state.impactSort;
-    // flips() already visits the newest dates first.
     if (by === 'date' && dir === -1) return list;
     const def = impactDefs().find(([key]) => key === by);
     return sortRows(list, def[2], dir, en ? 'en' : 'es');
   }
+
   function impactInfo() {
     const a = impactRows,
-      n = rows.reduce((a, x) => a + x.red, 0);
+      { mode, show } = state.impactFilters;
+    const focus = show === 'all' || mode === 'both' ? 'all' : mode;
+    const periodCount = rows.reduce(
+      (s, x) => s + (focus === 'loss' ? x.red : focus === 'win' ? x.green : x.active),
+      0,
+    );
+    const periodLabel =
+      focus === 'loss'
+        ? T('Casos en rojo del período', 'Period losing results')
+        : focus === 'win'
+          ? T('Casos en verde del período', 'Period winning results')
+          : T('Casos del período', 'Period results');
+    const changes = a.filter((x) => x.reversal);
+    const flipsLabel =
+      mode === 'loss'
+        ? T('Pasarían a verde', 'Would turn green')
+        : mode === 'win'
+          ? T('Pasarían a rojo', 'Would turn red')
+          : T('Cambios de signo', 'Reversals');
     return [
-      [n, T('Casos en rojo del período', 'Period losing results'), 'down'],
-      [a.length, T('Cambiarían a verde · visibles', 'Would turn green · shown'), 'up'],
-      [new Set(a.map((y) => y.d)).size, T('Fechas distintas', 'Distinct dates'), ''],
-      [new Set(a.map((y) => y.r.id)).size, T('Estrategias afectadas', 'Strategies affected'), ''],
+      [periodCount, periodLabel, focus === 'loss' ? 'down' : focus === 'win' ? 'up' : ''],
+      [
+        changes.length,
+        flipsLabel + T(' · visibles', ' · shown'),
+        mode === 'loss' ? 'up' : mode === 'win' ? 'down' : '',
+      ],
+      [new Set(a.map((x) => x.d)).size, T('Fechas distintas', 'Distinct dates'), ''],
+      [new Set(a.map((x) => x.r.id)).size, T('Estrategias visibles', 'Strategies shown'), ''],
     ]
-      .map(
-        ([v, k, c]) =>
-          '<div class="summary"><small>' + k + '</small><b class="' + c + '">' + v + '</b></div>',
-      )
+      .map(([v, k, c]) => `<div class="summary"><small>${k}</small><b class="${c}">${fmt(v)}</b></div>`)
       .join('');
   }
+
   function impactTable() {
-    const a = impactRows;
-    if (!a.length && !$('impactClear').disabled)
-      return (
-        '<div class="empty">' +
-        T('Ningún caso coincide con los filtros de impacto.', 'No cases match these impact filters.') +
-        '</div>'
-      );
-    if (!a.length)
-      return T(
-        '<div class="empty">En estas fechas ningún día rojo habría pasado a verde al quitar un solo cierre.</div>',
-        '<div class="empty">No losing day would turn positive by removing a single loss.</div>',
-      );
+    if (!impactRows.length) {
+      const text = !$('impactClear').disabled
+        ? T(
+            'Ningún caso coincide con los filtros de impacto. Pulsa Limpiar para quitarlos.',
+            'No cases match these impact filters. Select Clear to remove them.',
+          )
+        : T(
+            'No hay cambios de signo. Elige Todos los resultados para ver los demás casos.',
+            'No reversals. Select All results to see the remaining cases.',
+          );
+      return '<div class="empty">' + text + '</div>';
+    }
+    const markup = (item) => {
+      const { r, d, t, simulated } = item;
+      const excluded = impactExtremes(item)
+        .map((op) => `<td class="${cls(op?.[5])}">${amount(op?.[5])}</td>`)
+        .join('');
+      return `<tr><td class="base">${headBtn(r, name(r)).replace('data-row', 'data-day="' + d + '" data-row')}</td>
+        <td><button data-day="${d}" data-row="${r.id}">${dateTitle(d)}</button></td>
+        <td>${fgChip(d)}</td><td>${price(d)}</td><td class="tot">${wr(t)}<small>${fraction(t)}</small></td>
+        <td class="tot ${tone(t.p)}">${amount(t.p)}</td>
+        <td class="token" title="${esc(impactTokens(item))}">${esc(impactTokens(item))}</td>
+        ${excluded}<td class="tot ${tone(simulated)}">${amount(simulated)}</td></tr>`;
+    };
     return (
       '<div class="scroll impact"><table><thead><tr>' +
       sortableHead(impactDefs(), state.impactSort, 'data-impactsort') +
       '</tr></thead><tbody>' +
-      a
-        .map(
-          ({ r, d, t, token }) =>
-            '<tr><td class="base">' +
-            headBtn(r, name(r)).replace('data-row', 'data-day="' + d + '" data-row') +
-            '</td><td><button data-day="' +
-            d +
-            '" data-row="' +
-            r.id +
-            '">' +
-            dateTitle(d) +
-            '</button></td><td>' +
-            fgChip(d) +
-            '</td><td>' +
-            price(d) +
-            '</td><td class="tot">' +
-            wr(t) +
-            '<small>' +
-            fraction(t) +
-            '</small></td><td class="tot bad">' +
-            amount(t.p) +
-            '</td><td class="token">' +
-            esc(tokenLabel(token)) +
-            '</td><td class="down">' +
-            amount(t.low) +
-            '</td><td class="tot good">' +
-            amount(t.wo) +
-            '</td></tr>',
-        )
-        .join('') +
+      impactRows.map(markup).join('') +
       '</tbody></table></div>'
     );
+  }
+
+  function impactDescription(item) {
+    const excluded = impactExtremes(item);
+    const text = impactModeLabel(state.impactFilters.mode);
+    if (item.simulated == null)
+      return (
+        text +
+        ' · ' +
+        (excluded.some((op) => !op)
+          ? T('Falta una ganancia o pérdida para simular este caso.', 'A required win or loss is missing.')
+          : T(
+              'No quedarían cierres para calcular el resultado.',
+              'No closes would remain to calculate a result.',
+            ))
+      );
+    const list = excluded
+      .map((op) => esc(tokenLabel(op)) + ' (' + amount(op[5]) + ' · ' + esc(op[2]) + ' CT)')
+      .join(' / ');
+    return `<b>${text}</b> · ${list} · ${T('PnL simulado', 'Simulated PnL')} <b class="${cls(item.simulated)}">${amount(item.simulated)}</b>`;
   }
   let rankPool = [];
   let rankAwards = new Map();
@@ -2371,12 +2526,12 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
   function rescueDetails(id) {
     const x = rows.find((z) => z.r.id === id);
     if (!x) return;
-    const cases = flips().filter((item) => item.r.id === id);
+    const cases = tradeImpact([x], period, 'loss').filter((item) => item.reversal);
     dialog(
       `<div class="kicker">${T('SIMULACIÓN', 'WHAT IF')} · ${kName(x)}</div><h2>${rescueTitle()} · ${cases.length}</h2>
  <p>${rescueHint()} ${T('El resultado registrado no cambia. Un empate no cuenta.', 'Recorded PnL stays unchanged. A break-even result does not count.')}</p>${
    cases.length
-     ? `<div class="scroll"><table class="rescue"><thead><tr><th>${T('Fecha', 'Date')}</th><th>${T('Moneda', 'Token')}</th><th>${T('PnL real', 'Actual PnL')}</th><th>${T('Peor cierre', 'Worst loss')}</th><th>${T('Sin ese cierre', 'Without loss')}</th></tr></thead><tbody>${cases.map(({ d, t, token }) => `<tr><td><button class="plainbtn" data-row="${id}" data-day="${d}">${dateTitle(d)}</button></td><td class="token">${esc(token[3] || token[2] + ' CT')}</td><td class="down">${amount(t.p)}</td><td class="down">${amount(t.low)}</td><td class="good">${amount(t.wo)}</td></tr>`).join('')}</tbody></table></div>
+     ? `<div class="scroll"><table class="rescue"><thead><tr><th>${T('Fecha', 'Date')}</th><th>${T('Moneda', 'Token')}</th><th>${T('PnL real', 'Actual PnL')}</th><th>${T('Peor cierre', 'Worst loss')}</th><th>${T('Sin ese cierre', 'Without loss')}</th></tr></thead><tbody>${cases.map(({ d, t, worst: token, simulated }) => `<tr><td><button class="plainbtn" data-row="${id}" data-day="${d}">${dateTitle(d)}</button></td><td class="token">${esc(token[3] || token[2] + ' CT')}</td><td class="down">${amount(t.p)}</td><td class="down">${amount(t.low)}</td><td class="good">${amount(simulated)}</td></tr>`).join('')}</tbody></table></div>
  <p>${T('Pulsa una fecha para ver los cierres.', 'Select a date to see its trades.')} · ${state.unit === 'day' ? T('USD diario', 'Daily USD') : state.unit === 'USD' ? T('USD fijo', 'Fixed USD') : 'SOL'}</p>`
      : T('<p>Sin casos en este período.</p>', '<p>No qualifying days in this period.</p>')
  }`,
@@ -3410,23 +3565,27 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
         '</tbody></table></div>';
     } else {
       let q = ops.slice().sort((a, b) => a[0] - b[0]);
-      let desc = worst
-        ? T('El peor cierre', 'The worst loss') +
-          (worst[3] ? T(' de <b>', ' on <b>') + esc(worst[3]) + '</b>' : '') +
-          T(' fue de <b>', ' was <b>') +
-          amount(v.low) +
-          T('</b> a las ', '</b> at ') +
-          worst[2] +
-          T(
-            '. Sin ese cierre, el día habría quedado en <b class="',
-            '. Excluding it would leave <b class="',
-          ) +
-          cls(v.wo) +
-          '">' +
-          amount(v.wo) +
-          '</b>.'
-        : T('Ningún cierre registró pérdida.', 'No trades closed at a loss.');
-      if (worst && worst[4]) {
+      const simulation =
+        state.view === 'changes' ? impactRows.find((item) => item.r.id === n && item.d === d) : null;
+      let desc = simulation
+        ? impactDescription(simulation)
+        : worst
+          ? T('El peor cierre', 'The worst loss') +
+            (worst[3] ? T(' de <b>', ' on <b>') + esc(worst[3]) + '</b>' : '') +
+            T(' fue de <b>', ' was <b>') +
+            amount(v.low) +
+            T('</b> a las ', '</b> at ') +
+            worst[2] +
+            T(
+              '. Sin ese cierre, el día habría quedado en <b class="',
+              '. Excluding it would leave <b class="',
+            ) +
+            cls(v.wo) +
+            '">' +
+            amount(v.wo) +
+            '</b>.'
+          : T('Ningún cierre registró pérdida.', 'No trades closed at a loss.');
+      if (!simulation && worst && worst[4]) {
         let same = ops.filter((t) => t[4] === worst[4]);
         if (same.length > 1)
           desc +=
@@ -3440,7 +3599,9 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
         '<button class="plainbtn" data-chart="' +
         n +
         T('">Comparar</button><p class="', '">Compare</button><p class="') +
-        (v.p < 0 && v.wo > 0 ? 'turns' : '') +
+        ((simulation ? simulation.reversal && simulation.simulated > 0 : v.p < 0 && v.wo > 0)
+          ? 'turns'
+          : '') +
         '">' +
         desc +
         T(
@@ -3456,6 +3617,11 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
               t[2] +
               '</td><td>' +
               esc(t[3] || T('Sin símbolo', 'No symbol')) +
+              (simulation?.simulated != null && impactExtremes(simulation).includes(t)
+                ? '<small class="excludedClose">' +
+                  T('Excluido en simulación', 'Excluded in simulation') +
+                  '</small>'
+                : '') +
               '</td><td class="' +
               tone(t[0]) +
               '">' +
@@ -3553,7 +3719,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
   <h3>Compare</h3><p>Pick A to suggest up to three matches. You can replace, add or remove B, C and D. Shared days requires closes from everyone. Same tokens also requires the same address and close date. Full period includes non-overlapping dates.</p>
   <p>Heatmap shows daily PnL. Drawdown measures how far cumulative PnL fell below its highest daily close, starting from zero. Days without closes have no result. Select a date to inspect trades.</p>
   <h3>Calendar &amp; Ranking</h3><p>Choose a day to follow its winners. Streaks count consecutive calendar days. A flat day or a day without trades ends a streak. Table and Ranking share day filters.</p>
-  <h3>Loss Impact</h3><p>This retrospective view removes the single worst losing close per strategy per day. Original totals and filters stay unchanged.</p>
+  <h3>Trade Impact</h3><p>Each row covers one strategy on one date. Remove its worst loss, best win or both. Ties remove just one close per extreme. Reversals exclude break-even results. In All results, a dash means a required close is missing or no trades would remain. Both totals use only comparable rows. Your original results stay unchanged.</p>
   <button id="learnImport" class="plainbtn">Import data</button>`,
       ['guide'],
     );
@@ -3717,7 +3883,11 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
               : isM
                 ? T('CUADRO DIARIO', 'DAILY TABLE')
                 : impact
-                  ? T('IMPACTO', 'IMPACT')
+                  ? T('IMPACTO', 'TRADE IMPACT') +
+                    '  ·  ' +
+                    $('impactShow').selectedOptions[0].text +
+                    '  ·  ' +
+                    unit
                   : 'RANKING'),
         226,
         30,
@@ -3746,7 +3916,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
           : isM
             ? $('metric').selectedOptions[0].text + '  ·  ' + unit
             : impact
-              ? T('Simulación sin el peor cierre', 'Excluding the worst loss')
+              ? impactModeLabel(state.impactFilters.mode)
               : isC
                 ? solo
                   ? T('Racha verde máxima · ', 'Longest green streak · ') + rows[0].streak.win.length
@@ -3831,18 +4001,19 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
           x += w;
         }
         if (impact) {
-          let { r, t, d, token } = item;
-          [
-            identifier(r) + '   ' + r.name,
-            dateTitle(d),
-            fg(d) ?? '—',
-            price(d),
-            fraction(t) + ' · ' + wr(t),
-            amount(t.p),
-            tokenLabel(token),
-            amount(t.low),
-            amount(t.wo),
-          ].forEach((val, k) => cell(val, k, k === 5 || k === 7 ? -1 : k === 8 ? 1 : 0, '', k === 0));
+          const { r, t, d, simulated } = item;
+          const fields = [
+            [identifier(r) + '   ' + r.name],
+            [dateTitle(d)],
+            [fg(d) ?? '—'],
+            [price(d)],
+            [fraction(t) + ' · ' + wr(t)],
+            [amount(t.p), t.p],
+            [impactTokens(item)],
+            ...impactExtremes(item).map((op) => [amount(op?.[5]), op?.[5]]),
+            [amount(simulated), simulated],
+          ];
+          fields.forEach(([val, value], k) => cell(val, k, value, '', k === 0));
           return;
         }
         if (solo) {

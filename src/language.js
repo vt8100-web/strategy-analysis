@@ -17,7 +17,7 @@ function translateShell(root, en) {
     Compare: 'Comparar',
     Calendar: 'Calendario',
     Ranking: 'Ranking',
-    'Loss Impact': 'Impacto',
+    'Trade Impact': 'Impacto',
     'Search strategies': 'Buscar estrategias',
     'Search by strategy': 'Buscar estrategia',
     'Strategy group': 'Grupo',
@@ -93,6 +93,6 @@ function spanishGuide() {
     <h3>Comparar</h3><p>Elige A para buscar hasta tres estrategias similares. Cambia, añade o quita B, C y D. Días comunes exige cierres de todas las seleccionadas. Mismas monedas exige además la misma dirección en la misma fecha. Todo el período incluye también los días que no coinciden.</p>
     <p>El mapa de calor usa el PnL diario. La caída mide la diferencia entre el PnL acumulado y su máximo hasta esa fecha, partiendo de cero. Los días sin cierres no suman resultados. Pulsa la gráfica para ver las operaciones.</p>
     <h3>Calendario y ranking</h3><p>Las rachas se interrumpen con un día en cero, una pérdida o un día sin cierres. Tabla y ranking comparten filtros de días.</p>
-    <h3>Impacto</h3><p>Esta simulación retrospectiva excluye la peor pérdida de cada estrategia por día. Los totales y filtros utilizan los datos originales.</p>
+    <h3>Impacto</h3><p>Cada fila representa una estrategia en una fecha. Prueba a quitar su mayor pérdida, su mayor ganancia o ambas. Si hay empate, se excluye un solo cierre por extremo. Los cambios de signo excluyen empates en cero. En Todos los resultados, una raya indica que falta un extremo o no quedarían cierres. Los dos totales usan solo filas comparables. Tus resultados originales se conservan.</p>
     <button id="learnImport" class="plainbtn">Importar datos</button>`;
 }
