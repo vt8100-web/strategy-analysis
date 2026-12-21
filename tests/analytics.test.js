@@ -12,6 +12,7 @@ const read = (path) => readFileSync(join(__dirname, '..', path), 'utf8');
 const add = (day, n) => new Date(Date.parse(day + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10);
 const dates = (count) => Array.from({ length: count }, (_, i) => add('2024-02-28', i));
 const close = (pnl, cost = 1) => [pnl, cost, '12:00:00', '', ''];
+const tokenClose = (pnl, address, symbol = 'TEST') => [pnl, 1, '12:00:00', symbol, address];
 const near = (actual, expected) =>
   assert.ok(Math.abs(actual - expected) < 1e-9, actual + ' differs from ' + expected);
 
@@ -242,6 +243,191 @@ test('Profit factor sorting keeps tied unbeaten strategies stable and missing va
   const ids = (dir) => sortRows(rows, (x) => x.pf, dir, 'en').map((x) => x.r.id);
   assert.deepEqual(ids(-1), [0, 3, 2, 1]);
   assert.deepEqual(ids(1), [2, 0, 3, 1]);
+});
+
+test('Full and shared-day comparisons count coverage before filtering all four strategies', () => {
+  const { calc, compareGroup } = createAnalytics({}, { unit: 'SOL' }, add);
+  const [a, b, c, outside] = dates(4);
+  const period = [a, b, c];
+  const rows = [
+    { [a]: [tokenClose(4, 'X')], [b]: [close(0)], [outside]: [tokenClose(1, 'X')] },
+    { [a]: [tokenClose(2, 'X')], [b]: [tokenClose(-1, 'Z')] },
+    { [a]: [tokenClose(1, 'X')], [b]: [tokenClose(1, 'Z'), close(0.5)] },
+    { [b]: [tokenClose(-1, 'Y')], [c]: [tokenClose(7, 'X')] },
+  ].map((days, id) => calc({ id, days }, period));
+  const full = compareGroup(rows, [c, a, b], 'full');
+  assert.deepEqual(full.used, [a, b, c]);
+  assert.deepEqual(full.known, [1, 2, 2, 2]);
+  assert.deepEqual(full.commonDays, new Set([b]));
+  assert.equal(full.commonPairs.size, 0);
+  assert.deepEqual(
+    full.people.map((x) => x.t.p),
+    [4, 1, 2.5, 6],
+  );
+
+  const byDay = compareGroup(rows, period, 'days');
+  assert.deepEqual(byDay.known, full.known);
+  assert.deepEqual(byDay.used, [b]);
+  assert.deepEqual(
+    byDay.people.map((x) => x.t.n),
+    [1, 1, 2, 1],
+  );
+  assert.deepEqual(
+    byDay.people.map((x) => x.t.p),
+    [0, -1, 1.5, -1],
+  );
+  assert.deepEqual(
+    byDay.people.map((x) => x.r.id),
+    [0, 1, 2, 3],
+  );
+  assert.equal(byDay.people[0].ds[a].n, 0);
+  assert.equal(rows[0].ds[a].n, 1);
+  assert.deepEqual(compareGroup(rows.slice(0, 3), period, 'tokens').used, [a]);
+  const empty = compareGroup(rows, period, 'tokens');
+  assert.deepEqual(empty.used, []);
+  assert.deepEqual(
+    empty.people.map((x) => x.t.n),
+    [0, 0, 0, 0],
+  );
+});
+
+test('Matching full contracts on the same local date keeps each partial exit exactly once', () => {
+  const { calc, compareGroup } = createAnalytics({}, { unit: 'SOL' }, add);
+  const period = dates(3);
+  const [a, b, c] = period;
+  const rows = [
+    {
+      [a]: [tokenClose(0.2, 'A|1'), tokenClose(0.3, 'A|1'), tokenClose(1, 'A|2'), tokenClose(10, 'A|3')],
+      [b]: [tokenClose(-1, 'A|1')],
+      [c]: [tokenClose(2, '')],
+    },
+    {
+      [a]: [tokenClose(1, 'A|1', 'OTHER'), tokenClose(-1, 'A|1'), tokenClose(2, 'A|2')],
+      [b]: [tokenClose(0.5, 'A|1'), tokenClose(9, 'A|3')],
+      [c]: [tokenClose(2, '')],
+    },
+    {
+      [a]: [tokenClose(1, 'A|1'), tokenClose(0, 'A|2'), tokenClose(4, 'a|3')],
+      [b]: [tokenClose(2, 'A|1')],
+      [c]: [tokenClose(1, '   ')],
+    },
+  ].map((days, id) => calc({ id, days }, period));
+  const result = compareGroup(rows, period, 'tokens');
+  assert.deepEqual(result.commonDays, new Set(period));
+  assert.deepEqual(result.commonPairs, new Set([a + '|A|1', a + '|A|2', b + '|A|1']));
+  assert.equal(result.tokens, 2);
+  assert.deepEqual(result.known, [5, 5, 4]);
+  assert.deepEqual(result.used, [a, b]);
+  assert.deepEqual(
+    result.people.map((x) => x.t.n),
+    [4, 4, 3],
+  );
+  assert.deepEqual(
+    result.people.map((x) => x.t.p),
+    [0.5, 2.5, 3],
+  );
+  assert.deepEqual(result.people[0].r.days[a], rows[0].r.days[a].slice(0, 3));
+  assert.equal(rows[0].r.days[a].length, 4);
+});
+
+test('Pairwise overlap is insufficient when there is no common day or contract for the group', () => {
+  const { calc, compareGroup, compareSeries } = createAnalytics({}, { unit: 'SOL' }, add);
+  const period = dates(3);
+  const [a, b, c] = period;
+  const rows = [
+    [a, b],
+    [b, c],
+    [a, c],
+  ].map((pair) => calc({ days: Object.fromEntries(pair.map((d) => [d, [tokenClose(1, 'same')]])) }, period));
+  for (const basis of ['days', 'tokens']) {
+    const group = compareGroup(rows, period, basis);
+    assert.deepEqual(group.known, [2, 2, 2]);
+    assert.equal(group.commonDays.size, 0);
+    assert.equal(group.commonPairs.size, 0);
+    assert.equal(group.tokens, 0);
+    assert.deepEqual(group.used, []);
+    for (const x of group.people) {
+      assert.equal(x.t.n, 0);
+      assert.equal(x.t.ret, null);
+      assert.equal(x.avg, null);
+      assert.equal(compareSeries(x, period).maxDrawdown, null);
+    }
+  }
+});
+
+test('A single participant retains unidentified trades for every comparison basis', () => {
+  const { calc, compareGroup } = createAnalytics({}, { unit: 'SOL' }, add);
+  const period = dates(2);
+  const [a, b] = period;
+  const x = calc({ days: { [a]: [close(1)], [b]: [tokenClose(2, 'Z')] } }, period);
+  for (const basis of ['full', 'days', 'tokens']) {
+    const group = compareGroup([x], period, basis);
+    assert.deepEqual(group.known, [1]);
+    assert.deepEqual(group.used, period);
+    assert.deepEqual(group.commonPairs, new Set([b + '|Z']));
+    assert.equal(group.people[0].t.n, 2);
+    assert.equal(group.people[0].t.p, 3);
+  }
+  assert.throws(() => compareGroup([x], period, 'other'), RangeError);
+});
+
+test('Gaps keep the running total and peak, including an initial loss and a flat close', () => {
+  const { calc, compareSeries } = createAnalytics({}, { unit: 'SOL' }, add);
+  const period = dates(9);
+  const [a, b, c, d, e, f, g, h] = period;
+  const x = calc(
+    {
+      days: {
+        [b]: [close(-0.1)],
+        [c]: [close(0.4)],
+        [e]: [close(-0.6)],
+        [f]: [close(0)],
+        [g]: [close(0.1)],
+        [h]: [close(1)],
+      },
+    },
+    period,
+  );
+  assert.deepEqual(compareSeries(x, period), {
+    daily: [null, -0.1, 0.4, null, -0.6, 0, 0.1, 1, null],
+    cumulative: [null, -0.1, 0.3, null, -0.3, -0.3, -0.2, 0.8, null],
+    drawdown: [null, -0.1, 0, null, -0.6, -0.6, -0.5, 0, null],
+    maxDrawdown: 0.6,
+  });
+  assert.deepEqual(compareSeries(x, [a, d]), {
+    daily: [null, null],
+    cumulative: [null, null],
+    drawdown: [null, null],
+    maxDrawdown: null,
+  });
+  assert.equal(compareSeries(x, [f]).maxDrawdown, 0);
+  assert.equal(compareSeries(x, [b]).maxDrawdown, 0.1);
+});
+
+test('Shared-token series use the filtered model currency without double conversion', () => {
+  const period = dates(3);
+  const [a, b, c] = period;
+  const base = { rate: 110, sol: { [a]: 100, [b]: 120, [c]: 200 } };
+  const first = {
+    days: {
+      [a]: [tokenClose(0.1, 'common'), tokenClose(4, 'other')],
+      [b]: [close(8)],
+      [c]: [tokenClose(-0.2, 'common')],
+    },
+  };
+  const second = { days: { [a]: [tokenClose(1, 'common')], [c]: [tokenClose(1, 'common')] } };
+  for (const unit of ['day', 'USD', 'SOL']) {
+    const { calc, compareGroup, compareSeries } = createAnalytics(base, { unit }, add);
+    const group = compareGroup([calc(first, period), calc(second, period)], period, 'tokens');
+    const x = group.people[0];
+    const series = compareSeries(x, period);
+    assert.deepEqual(series.daily, unit === 'day' ? [10, null, -40] : [0.1, null, -0.2]);
+    assert.deepEqual(series.cumulative, unit === 'day' ? [10, null, -30] : [0.1, null, -0.1]);
+    assert.deepEqual(series.drawdown, unit === 'day' ? [0, null, -40] : [0, null, -0.2]);
+    assert.equal(series.maxDrawdown, unit === 'day' ? 40 : 0.2);
+    assert.equal(series.cumulative.at(-1), x.t.p);
+    assert.equal(x.t.ret, -5);
+  }
 });
 
 test('Loss Impact removes just one worst close per day and never revises actual totals', () => {

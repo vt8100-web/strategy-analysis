@@ -14,7 +14,7 @@ function translateShell(root, en) {
     'Reading your results': 'Cómo leer los resultados',
     Guide: 'Guía',
     Table: 'Tabla',
-    Charts: 'Gráficas',
+    Compare: 'Comparar',
     Calendar: 'Calendario',
     Ranking: 'Ranking',
     'Loss Impact': 'Impacto',
@@ -86,11 +86,12 @@ function spanishGuide() {
     <p>El registro muestra todas las estrategias. Solo se calculan resultados para las que tienen cierres en el período seleccionado. Un guion indica que falta información.</p>
     <p>El balance de días verdes refleja cuántas estrategias ganaron frente a las que perdieron. El PnL neto suma los importes. Puede haber mayoría verde y pérdida neta.</p>
     <p>El acierto es la proporción de cierres positivos. El rendimiento divide el PnL neto entre el costo en SOL. Pulsa el signo de interrogación para comparar las conversiones.</p>
-    <h3>Tabla y gráficas</h3>
+    <h3>Tabla</h3>
     <p>El PnL del período incluye todos los cierres que cumplen los filtros. El PnL visible cubre solo las fechas que ves. Las columnas fijas, el acierto, el rendimiento y la cantidad de cierres corresponden al período completo. Pulsa «Solo estas fechas» para limitar el análisis al bloque visible.</p>
     <p>3D, 5D, 7D y 10D cuentan hacia atrás desde el final del período. Semana agrupa de lunes a domingo. El primer o último bloque puede ser más corto. Usa las flechas para cambiar de bloque.</p>
     <p>Pulsa un nombre para ver su historial y una celda para consultar los cierres. H indica una estrategia archivada. El número de fila es visual. El registro muestra el identificador de origen.</p>
-    <p>Compara estrategias por días comunes, contratos y fechas coincidentes o período completo. Las monedas sin dirección quedan fuera de la comparación por contrato.</p>
+    <h3>Comparar</h3><p>Elige A para buscar hasta tres estrategias similares. Cambia, añade o quita B, C y D. Días comunes exige cierres de todas las seleccionadas. Mismas monedas exige además la misma dirección en la misma fecha. Todo el período incluye también los días que no coinciden.</p>
+    <p>El mapa de calor usa el PnL diario. La caída mide la diferencia entre el PnL acumulado y su máximo hasta esa fecha, partiendo de cero. Los días sin cierres no suman resultados. Pulsa la gráfica para ver las operaciones.</p>
     <h3>Calendario y ranking</h3><p>Las rachas se interrumpen con un día en cero, una pérdida o un día sin cierres. Tabla y ranking comparten filtros de días.</p>
     <h3>Impacto</h3><p>Esta simulación retrospectiva excluye la peor pérdida de cada estrategia por día. Los totales y filtros utilizan los datos originales.</p>
     <button id="learnImport" class="plainbtn">Importar datos</button>`;

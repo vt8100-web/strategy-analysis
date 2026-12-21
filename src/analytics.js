@@ -166,6 +166,91 @@ function createAnalytics(BASE, state, add) {
     }
     return places;
   }
-  return { score, calc, streaks, aggregate, datePages, windowTotal, sortRows, podiumPlaces };
+
+  function compareGroup(list, period, basis) {
+    if (!['full', 'days', 'tokens'].includes(basis)) throw new RangeError('Unknown comparison basis');
+    const dates = [...new Set(period)].sort();
+    const commonDays = new Set();
+    const commonPairs = new Set();
+    const addresses = new Set();
+    const known = list.map(() => 0);
+    const filtered = list.map(() => ({}));
+    const restrict = list.length > 1 && basis !== 'full';
+
+    for (const date of dates) {
+      const closes = list.map((x) => x.r.days[date] || []);
+      const contracts = closes.map((ops, i) => {
+        const unique = new Set();
+        for (const op of ops) {
+          const address = op[4];
+          if (typeof address !== 'string' || !address.trim()) continue;
+          known[i]++;
+          unique.add(address);
+        }
+        return unique;
+      });
+      if (!closes.length || closes.some((ops) => !ops.length)) continue;
+      commonDays.add(date);
+
+      // Compare the entire address before serializing the pair. An address may itself contain '|'.
+      const shared = new Set();
+      for (const address of contracts[0]) {
+        if (!contracts.every((set) => set.has(address))) continue;
+        shared.add(address);
+        addresses.add(address);
+        commonPairs.add(date + '|' + address);
+      }
+      if (!restrict) continue;
+      closes.forEach((ops, i) => {
+        // Filter each original list once. No cross product between partial closes.
+        const selected = basis === 'days' ? ops : ops.filter((op) => shared.has(op[4]));
+        if (selected.length) filtered[i][date] = selected;
+      });
+    }
+
+    const people = list.map((x, i) => (restrict ? calc({ ...x.r, days: filtered[i] }, dates) : x));
+    const used = dates.filter((date) => people.some((x) => x.ds[date]?.n));
+    return { people, commonDays, commonPairs, tokens: addresses.size, used, known };
+  }
+
+  function compareSeries(x, dates) {
+    const cumulative = [],
+      daily = [],
+      drawdown = [];
+    let total = 0,
+      peak = 0,
+      maxDrawdown = null;
+    for (const date of dates) {
+      const day = x.ds[date];
+      if (!day?.n) {
+        // Gaps interrupt the plotted lines but preserve both the balance and its peak.
+        daily.push(null);
+        cumulative.push(null);
+        drawdown.push(null);
+        continue;
+      }
+      total = +(total + day.p).toFixed(11);
+      peak = Math.max(peak, total);
+      const drop = +(total - peak).toFixed(11);
+      daily.push(day.p);
+      cumulative.push(total);
+      drawdown.push(drop);
+      maxDrawdown = Math.max(maxDrawdown ?? 0, -drop);
+    }
+    return { cumulative, daily, drawdown, maxDrawdown };
+  }
+
+  return {
+    score,
+    calc,
+    streaks,
+    aggregate,
+    datePages,
+    windowTotal,
+    sortRows,
+    podiumPlaces,
+    compareGroup,
+    compareSeries,
+  };
 }
 if (typeof module !== 'undefined') module.exports = createAnalytics;

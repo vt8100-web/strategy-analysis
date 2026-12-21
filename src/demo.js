@@ -7,6 +7,23 @@ function makeDemo() {
     archiveSamples = {};
   const day = (n) => new Date(Date.UTC(2025, 3, 20 + n)).toISOString().slice(0, 10);
   const names = ['Lumen', 'Prism', 'Orbit', 'Harbor', 'Echo', 'Cedar'];
+  const exits = [
+    [
+      [18, 60],
+      [36, 40],
+    ],
+    [[30, 100]],
+    [
+      [50, 50],
+      [100, 50],
+    ],
+    [
+      [30, 40],
+      [50, 35],
+      [100, 25],
+    ],
+  ];
+  const profitTags = [[], ['Quick flip'], ['Runner'], [], ['Quick flip', 'TP 50%'], []];
   const num = (n) => String(n).padStart(2, '0');
   for (let j = 0; j < 36; j++) {
     const d = day(j),
@@ -41,6 +58,7 @@ function makeDemo() {
       archdate: arch ? day(end) : '',
       days: {},
       family: names[group],
+      tags: [...profitTags[group]],
     };
     if (!arch)
       plans[id] = {
@@ -53,10 +71,7 @@ function makeDemo() {
         top: 17,
         age: [3, 75],
         dev: 12,
-        tp: [
-          [18, 60],
-          [36, 40],
-        ],
+        tp: exits[group].map((level) => [...level]),
         hard: variant ? 14 : 19,
         trail: [[25, 11]],
         be: null,

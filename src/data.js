@@ -24,6 +24,107 @@
     return value;
   }
 
+  const tagKey = (s) => s.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase();
+
+  function tags(raw, label) {
+    if (!Array.isArray(raw)) fail(label + ' must be an array of strings.');
+    const unique = new Map();
+    for (const [i, value] of raw.entries()) {
+      const original = text(value, label + '[' + i + ']').trim();
+      const key = tagKey(original);
+      if (!unique.has(key)) unique.set(key, original);
+    }
+    return [...unique.values()];
+  }
+
+  // These are take-profit groups, not entry types, families or realized returns.
+  // Canonical targets use the gain percentage as their key: a 2x exit is +100%.
+  const styles = [
+    [
+      'ladder',
+      'Ladder',
+      /\b(?:ladders?|laddered(?: exits?)?|escalera|(?:salidas? |ventas? )?escalonadas?)\b/g,
+    ],
+    ['runner', 'Runner', /\brunners?\b/g],
+    [
+      'quick-flip',
+      'Quick flip',
+      /\b(?:(?:quick|fast)[ -]?flips?|flips? rapid[oa]s?|giro rapido|venta rapida)\b/g,
+    ],
+  ];
+  const notProfit =
+    /\b(?:shield[ -]?bot|snipers?|entry|entrada|bonding|graduated|dip|stop[ -]?loss|sl)(?=\b|\d)/;
+  const excludedPrefix =
+    /(?:[$€£]|\b(?:no|not|not a|non|sin|without|anti|sl|stop[ -]?loss|dip|size|buy|entry|entrada|compra|leverage|apalancamiento))[\s:=+-]*$/;
+  const amountPattern =
+    /^\s*(?:[:=]|de|al?|at)?\s*\+?\s*(\d+(?:[.,]\d+)?)(\s*%)?(?![\p{L}\p{N}]|[.,]\d|\s*[$€£%]|\s*[x×]\b|\s+(?:usd|sol|usdc|usdt)\b|\s*:\s*\d)/u;
+  const objective =
+    /\b(?:tp|take(?:[ -]?profit)?|(?:profit )?target|objetivo|meta|toma de (?:ganancias?|beneficios?)|salida (?:al|a)|sell at)(?=[\s:=+\d])/g;
+  const multiple =
+    /(?<![\p{L}\p{N}.,])(?:tp\s*)?(?:(\d+(?:[.,]\d+)?)\s*[x×]|[x×]\s*(\d+(?:[.,]\d+)?))(?![\p{L}\p{N}]|\s*[%$€£]|\s+(?:leverage|apalancamiento)\b)/gu;
+
+  function strategyTags(row, verifiedPlan) {
+    const result = new Map();
+    function put(key, label, source) {
+      if (!result.has(key)) result.set(key, { key, label, source });
+    }
+    function target(gain, source) {
+      if (!Number.isFinite(gain) || gain <= 0) return;
+      const label = gain % 100 === 0 ? 1 + gain / 100 + 'x' : 'TP ' + gain + '%';
+      put('target:' + gain, label, source);
+    }
+    function infer(value, source, allowTargets) {
+      const s = tagKey(value).normalize('NFD').replace(/\p{M}/gu, '').replace(/[_–—]/g, ' ');
+      let recognized = false;
+      function readTarget(match, requirePercent) {
+        if (!allowTargets) return;
+        const tail = s.slice(match.index + match[0].length);
+        const amount = tail.match(amountPattern);
+        if (!amount || (requirePercent && !amount[2])) return;
+        target(Number(amount[1].replace(',', '.')), source);
+        recognized = true;
+      }
+      for (const [id, label, pattern] of styles) {
+        for (const match of s.matchAll(pattern)) {
+          if (excludedPrefix.test(s.slice(0, match.index))) continue;
+          put('style:' + id, label, source);
+          recognized = true;
+          if (id === 'quick-flip') readTarget(match, true);
+        }
+      }
+      if (allowTargets) {
+        for (const match of s.matchAll(objective)) {
+          if (!excludedPrefix.test(s.slice(0, match.index))) {
+            readTarget(match, !/^(?:tp|take(?:[ -]?profit)?)$/.test(match[0]));
+          }
+        }
+        for (const match of s.matchAll(multiple)) {
+          if (excludedPrefix.test(s.slice(0, match.index))) continue;
+          const factor = Number((match[1] || match[2]).replace(',', '.'));
+          target(+(100 * (factor - 1)).toFixed(10), source);
+          recognized = true;
+        }
+      }
+      if (source === 'tag' && !recognized && !notProfit.test(s) && !/[%$€£]|^[+\d., -]+$/.test(s)) {
+        put('tag:' + tagKey(value), value, source);
+      }
+    }
+
+    // Explicit metadata wins. Suggestions are computed on demand and never written back.
+    for (const tag of row.tags || []) infer(tag, 'tag', true);
+    const levels = new Set();
+    if (!row.arch && verifiedPlan) {
+      for (const [gain, share] of verifiedPlan.tp || []) {
+        if (gain > 0 && share > 0) levels.add(gain);
+      }
+    }
+    for (const gain of levels) target(gain, 'plan');
+    if (levels.size > 1) put('style:ladder', 'Ladder', 'plan');
+    const hasTarget = [...result.keys()].some((key) => key.startsWith('target:'));
+    infer(row.name || '', 'name', !hasTarget);
+    return [...result.values()];
+  }
+
   function date(value, label) {
     if (
       typeof value !== 'string' ||
@@ -234,6 +335,7 @@
         fail(label + ' has an inconsistent archive date or archive status.');
     }
     if (raw.family != null) record.family = text(raw.family, label + ' family', true);
+    if (raw.tags !== undefined) record.tags = tags(raw.tags, label + ' tags');
     if (raw.plan != null) record.plan = plan(raw.plan, label + ' plan');
     return record;
   }
@@ -385,6 +487,7 @@
         start: s.start || '',
         archdate: s.archived_on || '',
         family: s.family || '',
+        tags: s.tags || [],
         days: {},
       };
       if (s.plan) plans[row.id] = s.plan;
@@ -424,5 +527,5 @@
     };
   }
 
-  globalThis.StrategyData = Object.freeze({ parse, merge, toBase });
+  globalThis.StrategyData = Object.freeze({ parse, merge, toBase, strategyTags });
 })();

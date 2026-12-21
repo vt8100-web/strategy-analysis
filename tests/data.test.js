@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 require('../src/data.js');
-const { parse, merge, toBase } = globalThis.StrategyData;
+const { parse, merge, toBase, strategyTags } = globalThis.StrategyData;
 
 const header =
   'trade_id,strategy_id,strategy_name,date,time,pnl_sol,cost_sol,token,token_address,sol_usd,fg,archived';
@@ -19,6 +19,130 @@ const sample = {
   ],
 };
 const json = (fields = {}) => parse(JSON.stringify({ ...sample, ...fields }));
+
+test('JSON profit tags are validated, deduplicated and copied without changing the CSV schema', () => {
+  const tagged = (tags) => json({ strategies: [{ ...sample.strategies[0], tags }] });
+  for (const invalid of ['Ladder', null, {}, [15], [null], [''], ['   '], ['bad\0tag'], ['x'.repeat(257)]])
+    assert.throws(() => tagged(invalid), /tags/);
+  const expected = ['Runner', 'Timed exit'];
+  const saved = tagged([' Runner ', 'runner', 'Timed exit', 'TIMED  EXIT']);
+  assert.deepEqual(saved.strategies[0].tags, expected);
+  assert.deepEqual(parse(JSON.stringify(saved)), saved);
+  assert.equal(Object.hasOwn(csv(line).strategies[0], 'tags'), false);
+  assert.deepEqual(toBase(csv(line)).BASE.rows[0].tags, []);
+  const row = toBase(saved).BASE.rows[0];
+  assert.deepEqual(row.tags, expected);
+  row.tags.push('New');
+  assert.deepEqual(saved.strategies[0].tags, expected);
+  assert.deepEqual(merge(saved, json()).strategies[0].tags, expected);
+  assert.deepEqual(merge(saved, csv(line.replace('t1,', 't2,'))).strategies[0].tags, expected);
+  assert.deepEqual(merge(saved, tagged(['Ladder'])).strategies[0].tags, ['Ladder']);
+  assert.deepEqual(merge(saved, tagged([])).strategies[0].tags, []);
+});
+
+test('Profit groups keep custom labels and ignore family, entry filters and realized results', () => {
+  const strategy = {
+    ...sample.strategies[0],
+    family: 'Runner',
+    tags: ['ShieldBot', 'Sniper', 'SL30', '30', '50%', 'Timed exit'],
+  };
+  const data = json({ strategies: [strategy], trades: [{ ...sample.trades[0], pnl_sol: 0.2 }] });
+  const row = toBase(data).BASE.rows[0];
+  assert.equal(row.family, 'Runner');
+  assert.deepEqual(strategyTags(row), [{ key: 'tag:timed exit', label: 'Timed exit', source: 'tag' }]);
+  assert.deepEqual(data.strategies[0].tags, strategy.tags);
+});
+
+test('Explicit target and style aliases in English and Spanish use stable profit keys', () => {
+  const keys = (name) => strategyTags({ name }).map((t) => t.key);
+  for (const name of ['Quick flip 30%', 'QuickFlip_TP30', 'Flip rápido 30%', 'Venta rápida al 30%'])
+    assert.deepEqual(keys(name), ['style:quick-flip', 'target:30'], name);
+  for (const name of ['TP 50%', 'take50', 'Take Profit at +50%', 'Objetivo de 50%', 'Toma de ganancias 50%'])
+    assert.deepEqual(keys(name), ['target:50'], name);
+  for (const name of ['TP100', '2X', 'TP 2 x', 'x2', '2×', 'TP 100% + 2x'])
+    assert.deepEqual(strategyTags({ name }), [{ key: 'target:100', label: '2x', source: 'name' }], name);
+  assert.deepEqual(keys('Ventas escalonadas 3X'), ['style:ladder', 'target:200']);
+  assert.deepEqual(keys('Runner TP 12,5%'), ['style:runner', 'target:12.5']);
+  assert.deepEqual(keys('1.5x'), ['target:50']);
+});
+
+test('Ambiguous numbers, percentages, currencies and entry conditions are not profit evidence', () => {
+  for (const name of [
+    'ShieldBot 30',
+    'Sniper 50%',
+    'Dip 30%, SL 20% and $40',
+    'SL -2x',
+    'TP $30',
+    'TP30 USD',
+    'TP1: 30%',
+    'TP -30%',
+    'No Runner',
+    'Sin escalera',
+    '3x leverage',
+    'Entry 3x',
+    'next2x',
+    '1x 0.5x',
+  ])
+    assert.deepEqual(strategyTags({ name }), [], name);
+  assert.deepEqual(strategyTags({ name: 'Quick flip 30' }), [
+    { key: 'style:quick-flip', label: 'Quick flip', source: 'name' },
+  ]);
+});
+
+test('Only positive exits at distinct verified gain levels imply a ladder, never a runner', () => {
+  const plan = {
+    tp: [
+      [30, 40],
+      [30, 30],
+      [50, 0],
+      [0, 10],
+    ],
+    trail: [[100, 20]],
+    hard: 25,
+  };
+  const row = { name: 'TP70', tags: [] };
+  assert.deepEqual(strategyTags(row, plan), [{ key: 'target:30', label: 'TP 30%', source: 'plan' }]);
+  plan.tp.push([200, 20]);
+  assert.deepEqual(strategyTags(row, plan), [
+    { key: 'target:30', label: 'TP 30%', source: 'plan' },
+    { key: 'target:200', label: '3x', source: 'plan' },
+    { key: 'style:ladder', label: 'Ladder', source: 'plan' },
+  ]);
+  assert.deepEqual(strategyTags({ ...row, arch: true }, plan), [
+    { key: 'target:70', label: 'TP 70%', source: 'name' },
+  ]);
+  assert.deepEqual(row.tags, []);
+});
+
+test('An imported target takes precedence over an outdated name even without a plan', () => {
+  assert.deepEqual(strategyTags({ name: 'Old TP 90%', tags: ['TP 30%'], arch: true }), [
+    { key: 'target:30', label: 'TP 30%', source: 'tag' },
+  ]);
+});
+
+test('Explicit aliases win over plan and name suggestions, which are never saved', () => {
+  const data = json({
+    strategies: [{ ...sample.strategies[0], name: 'Runner ladder 2x', tags: ['Escalera', 'TP 100%', '2x'] }],
+  });
+  const row = toBase(data).BASE.rows[0];
+  const before = JSON.stringify(row);
+  assert.deepEqual(
+    strategyTags(row, {
+      tp: [
+        [100, 40],
+        [50, 60],
+      ],
+    }),
+    [
+      { key: 'style:ladder', label: 'Ladder', source: 'tag' },
+      { key: 'target:100', label: '2x', source: 'tag' },
+      { key: 'target:50', label: 'TP 50%', source: 'plan' },
+      { key: 'style:runner', label: 'Runner', source: 'name' },
+    ],
+  );
+  assert.equal(JSON.stringify(row), before);
+  assert.deepEqual(data.strategies[0].tags, ['Escalera', 'TP 100%', '2x']);
+});
 
 test('Provisional and native IDs overlapping in one second require review in either merge direction', () => {
   const local = json({ trades: [{ ...sample.trades[0], id: 'src-123456789abcdef012345678-1' }] });

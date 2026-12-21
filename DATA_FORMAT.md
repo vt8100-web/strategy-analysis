@@ -18,7 +18,9 @@ Each record represents one realized close. A partial sale needs its own close ID
 | Symbol | `token` | Optional display label |
 | Mint or contract address | `token_address` | Optional full case-sensitive address |
 
-Check the source field meanings before mapping them. Convert timestamps with a time-zone-aware tool so daylight saving time and midnight rollovers are handled correctly. Preserve the original close ID even when two timestamps round to the same second. Use an empty string for an unknown token or address. **Same tokens** matches by address and local close date. A ticker alone cannot establish a match.
+Check the source field meanings before mapping them. Convert close timestamps and cutoff to `America/Chicago` with a time-zone-aware tool so daylight saving and midnight rollovers are handled correctly. Preserve the original close ID even when two timestamps round to the same second. Use an empty string for an unknown token or address.
+
+In **Compare**, **Shared days** requires a close from every selected strategy on that local date. **Same tokens** also requires the same full `token_address` on that date across all selected strategies. Every matching close counts once, including partial sales. A ticker alone cannot establish a match. Closes missing an address still count in **Full period** and on shared dates.
 
 ## JSON structure
 
@@ -27,13 +29,21 @@ Use actual JSON numbers for amounts and booleans for status. IDs and names are s
 | Field | Contents |
 | --- | --- |
 | `version` | Required number `1` |
-| `strategies` | Nonempty array. Each strategy needs `id` and `name`. Optional fields include `activity`, `archived` (boolean), `start` and `archived_on` (dates), `family` (string) and `plan` (current rules) |
+| `strategies` | Nonempty array. Each strategy needs `id` and `name`. Optional fields include `activity`, `archived` (boolean), `start` and `archived_on` (dates), `tags` (array of strings), `family` (string) and `plan` (current rules) |
 | `trades` | Array of closes using the fields above. An empty array requires an explicit `cutoff` |
 | `cutoff` | Local snapshot time, `YYYY-MM-DD HH:MM:SS`. Must cover the last close. Defaults to the latest close when available |
 | `fixed_usd` | Optional positive USD price per SOL. The latest dated SOL price is used if omitted or null. With no prices, work in SOL |
 | `daily` | Optional object keyed by local date. Each day may include `sol_usd` (positive USD per SOL) and `fg` (integer Fear & Greed index from 0 to 100) |
 
-Use stable source IDs across imports, even after a rename. Never use a row number as a strategy ID. Provide `archived_on` only when `archived` is true. Omit `plan` unless you have verified current rules. The app can analyze realized results without strategy rules. Do not infer historical settings from the current plan.
+Use stable source IDs across imports, even after a rename. Never use a row number as a strategy ID. Provide `archived_on` only when `archived` is true.
+
+Optional `family` strings remain compatible with advanced matching in **Compare**. They have no role in take-profit grouping. Manual comparison works without `family` or `plan`.
+
+### Take profit
+
+Use the optional strategy field `tags` exclusively for take-profit styles such as `Ladder`, `Runner` or `Quick flip` and gain targets verified by the source or user. Omit unknown labels. Exclude families and entry filters. Never infer a target from realized gains, a name, an isolated number or the percentage sold. Selecting multiple labels requires all of them. The app can suggest additional matches from a name. Turn off **Include name suggestions** to exclude them. These suggestions stay out of exported data. A gain target supplied via tags or a plan suppresses target guesses from the name. Omitted tags are preserved on merge. An explicit list replaces the previous list, including `[]` to clear it.
+
+For example, a verified `plan.tp` of `[[30,40],[50,35],[100,25]]` sells 40%, 35% and 25% of the original position at gains of 30%, 50% and 100%. A 100% gain doubles the entry price (2x). Set `"tags": ["Ladder", "TP 30%", "TP 50%", "2x"]` on the strategy itself.
 
 ### Strategies without closes
 
@@ -62,13 +72,13 @@ Missing history does not imply zero PnL. Keep such strategies in the catalog wit
 
 ### Optional strategy plan
 
-If you include a `plan`, provide all of the following fields. Use nonnegative numbers and represent percentages in points, so 5 means 5%.
+Only include `plan` for a non-archived strategy with verified current rules. These describe its present configuration. They cannot establish which settings produced historical closes. Omit the entire object if any required field is unknown. Use nonnegative numbers and represent percentages in points, so 5 means 5%.
 
 - `stage` is `bonding` or `graduated`. `size` is the positive buy limit in SOL. `dip` is the entry dip percentage.
-- `cap` is the USD market cap range [low, high]. `liquidity` and `volume` are minimum USD liquidity and 24-hour volume. `top` and `dev` are the top-ten concentration limit and developer rejection threshold in percent.
+- `cap` is the USD market cap range [low, high], with high ≥ low. `liquidity` and `volume` are minimum USD liquidity and 24-hour volume. `top` and `dev` are the top-ten concentration limit and developer rejection threshold in percent.
 - `tp` contains [gain %, initial position sold %] pairs. `trail` contains [trigger gain %, trailing distance %] pairs. Each list accepts up to 100 pairs. Use an empty list when the rule is disabled.
 
-Optional rules include `age` [min, max] in minutes, `hard` (stop %), `be` (minutes), `dead` (one-minute drop %), `stall` with `minutes` and `armAtGainPct`, and `drain` with `minutes` and `dropPct`.
+Optional rules include `age` [min, max] in minutes with max ≥ min, `hard` (stop %), `be` (minutes), `dead` (one-minute drop %), a `stall` object with `minutes` and `armAtGainPct`, and a `drain` object with `minutes` and `dropPct`.
 
 ## CSV structure
 

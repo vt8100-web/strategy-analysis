@@ -123,6 +123,8 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       metric: 'p',
       ex: false,
       scope: 'all',
+      styles: [],
+      withNames: true,
       find: '',
       page: 0,
     },
@@ -135,11 +137,18 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     impactRows,
     byDay,
     baseRows;
-  const { score, calc, streaks, aggregate, datePages, windowTotal, sortRows, podiumPlaces } = createAnalytics(
-    BASE,
-    state,
-    add,
-  );
+  const {
+    score,
+    calc,
+    streaks,
+    aggregate,
+    datePages,
+    windowTotal,
+    sortRows,
+    podiumPlaces,
+    compareGroup,
+    compareSeries,
+  } = createAnalytics(BASE, state, add);
   const unitName = () => (state.unit === 'SOL' ? 'SOL' : 'USD'),
     price = (d) => (BASE.sol[d] ? '$' + BASE.sol[d].toFixed(2) : '—'),
     solLine = (d) => 'SOL ' + price(d);
@@ -247,7 +256,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
   function snapshot() {
     return {
       state: JSON.parse(JSON.stringify(state)),
-      chart: { ...chart },
+      chart: { ...chart, peers: chart.peers.slice() },
       p: $('period').value,
       search: $('searchbox').value,
       advanced: $('advanced').getAttribute('aria-expanded'),
@@ -349,6 +358,8 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     bar.id = 'tableFilters';
     $('note').before(bar);
     setupRanking();
+    setupImpactFilters();
+    setupStyleFilter();
     const area = document.createElement('section');
     area.id = 'calPicker';
     $('overview').before(area);
@@ -534,16 +545,19 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       state.wonOn = '';
       state.rank = resetRank();
       state.impactSort = resetImpactSort();
+      state.impactFilters = resetImpactFilters();
       state.view = 'matrix';
       state.matrixOrder = 'id';
       state.scope = 'all';
+      state.styles = [];
+      state.withNames = true;
       state.find = '';
       $('searchbox').value = '';
       state.unit = initialUnit;
       state.ex = false;
       state.metric = 'p';
       state.sort = 'id';
-      Object.assign(chart, { id: null, vs: 0, mode: 'daily', at: -1, basis: 'days', auto: true });
+      Object.assign(chart, initialChart());
       setPeriod(state.windowMode === '10' ? 'ten' : 'seven');
     };
     $('close').onclick = () => $('detail').close();
@@ -699,7 +713,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
         if (q.view === state.view) return;
         remember();
         if (q.view === 'charts' && (rows.length === 1 || state.find)) {
-          Object.assign(chart, { id: rows[0]?.r.id || null, vs: 0, at: -1, auto: true, basis: 'days' });
+          selectAnchor(rows[0]?.r.id || null);
           state.find = '';
           $('searchbox').value = '';
         }
@@ -712,13 +726,16 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       }
       if (q.mode) {
         chart.mode = q.mode;
-        render();
+        drawPlot($('plotArea'));
+        for (const button of document.querySelectorAll('[data-mode]'))
+          button.setAttribute('aria-pressed', String(button.dataset.mode === chart.mode));
+        return;
       }
       if (q.chart) {
         remember();
         if (document.body.classList.contains('expanded')) zoom(false);
         $('detail').close();
-        Object.assign(chart, { id: +q.chart, vs: 0, at: -1, auto: true, basis: 'days' });
+        selectAnchor(+q.chart);
         state.find = '';
         $('searchbox').value = '';
         state.view = 'charts';
@@ -726,6 +743,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
         render();
       }
       if (q.unit) {
+        if (state.unit !== q.unit) state.impactFilters.minLoss = 0;
         state.unit = q.unit;
         render();
       }
@@ -800,11 +818,14 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     pages = paginated ? datePages(period, state.windowMode) : [period];
     if (paginated) state.page = Math.max(0, Math.min(state.page, pages.length - 1));
     displayed = paginated ? pages[state.page] : period;
-    baseRows = data
-      .filter(
-        (r) =>
-          (state.scope === 'all' || r.arch === (state.scope === 'past')) && strategyMatches(r, state.find),
-      )
+    const inScope = data.filter(
+      (r) =>
+        (state.scope === 'all' || r.arch === (state.scope === 'past')) &&
+        period.some((d) => r.days[d]?.length),
+    );
+    refreshStyleFilter(inScope);
+    baseRows = inScope
+      .filter((r) => stylePass(r) && strategyMatches(r, state.find))
       .map((r) => calc(r, period))
       .filter((x) => x.t.n);
     $('calPicker').hidden = !isCal;
@@ -824,7 +845,8 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       ? sortRank(baseRows)
       : baseRows.slice().sort(isM ? tableCompare : (a, b) => stSort(b) - stSort(a) || a.r.id - b.r.id);
     visible = isM && !runs ? rows.filter((x) => displayed.some((d) => x.ds[d].n)) : rows;
-    impactRows = impact ? sortImpact(flips()) : [];
+    $('impactBar').hidden = !impact;
+    impactRows = impact ? sortImpact(applyImpactFilters(flips())) : [];
     if (rank) rankAwards = podiumPlaces(rows);
     $('from').value = state.start;
     $('to').value = state.end;
@@ -1478,6 +1500,10 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     state.view = 'calendar';
     state.calId = r.id;
     if (state.scope !== 'all' && r.arch !== (state.scope === 'past')) state.scope = 'all';
+    if (!stylePass(r)) {
+      state.styles = [];
+      state.withNames = true;
+    }
     state.find = '';
     $('searchbox').value = '';
     state.ex = false;
@@ -1603,7 +1629,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
         '</button><button class="calAction" data-chart="' +
         x.r.id +
         '">' +
-        T('Ver gráficas', 'View charts') +
+        T('Comparar', 'Compare') +
         '</button>';
       $('note').innerHTML =
         '<span>' +
@@ -1711,6 +1737,355 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     );
   }
 
+  // Take-profit filters use stable keys. Null is reserved for unclassified rows.
+  const styleCache = new WeakMap();
+  const styleTitle = T('Toma de ganancias', 'Take profit');
+  const styleLabels = new Map([
+    [null, T('Sin clasificar', 'Unclassified')],
+    ['style:ladder', T('Escalera', 'Ladder')],
+    ['style:quick-flip', T('Venta rápida', 'Quick flip')],
+    ['style:runner', 'Runner'],
+  ]);
+  let stylePool = [];
+
+  function styleTagsFor(r, withNames = true) {
+    if (!styleCache.has(r)) {
+      const all = new Map(),
+        declared = new Map();
+      for (const { key, label, source } of StrategyData.strategyTags(r, plans[r.id])) {
+        all.set(key, source);
+        if (source !== 'name') declared.set(key, source);
+        if (!styleLabels.has(key)) styleLabels.set(key, label);
+      }
+      if (!all.size) all.set(null, null);
+      if (!declared.size) declared.set(null, null);
+      styleCache.set(r, { all, declared });
+    }
+    const cached = styleCache.get(r);
+    return withNames ? cached.all : cached.declared;
+  }
+
+  function matchesStyles(r, keys, withNames) {
+    return keys.every((key) => styleTagsFor(r, withNames).has(key));
+  }
+
+  function stylePass(r) {
+    return matchesStyles(r, state.styles, state.withNames);
+  }
+
+  function setupStyleFilter() {
+    const scope = $('scope');
+    const group = document.createElement('div');
+    group.className = 'styleScope';
+    scope.before(group);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.id = 'styleFilter';
+    button.setAttribute('aria-haspopup', 'dialog');
+    button.setAttribute('aria-controls', 'detail');
+    button.innerHTML =
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8v5l-4 2v-7Z"/></svg>' +
+      esc(styleTitle) +
+      '<span id="styleCount" hidden></span>';
+    button.onclick = openStyleFilter;
+    group.append(scope, button);
+  }
+
+  function refreshStyleFilter(pool) {
+    stylePool = pool;
+    // Restoring a different language may bring back an option absent from this period.
+    if (state.styles.some((key) => !styleLabels.has(key))) data.forEach((r) => styleTagsFor(r));
+    const n = state.styles.length;
+    $('styleCount').hidden = !n;
+    $('styleCount').textContent = n ? fmt(n) : '';
+    $('styleFilter').classList.toggle('isSet', !!n);
+    const selected = state.styles.map((key) => styleLabels.get(key) ?? key);
+    if (!state.withNames && n) selected.push(T('Sin sugerencias', 'Excluding suggestions'));
+    const title = [styleTitle, ...selected].join(' · ');
+    $('styleFilter').title = title;
+    $('styleFilter').setAttribute('aria-label', title);
+  }
+
+  function openStyleFilter() {
+    const draft = new Set(state.styles);
+    const options = new Map();
+    function ensure(key) {
+      if (!options.has(key)) options.set(key, { key, count: 0, declared: 0, sources: new Map() });
+      return options.get(key);
+    }
+    let hasSuggestions = false;
+    for (const r of stylePool) {
+      for (const [key, source] of styleTagsFor(r)) {
+        const option = ensure(key);
+        option.count++;
+        if (source === 'name') hasSuggestions = true;
+        if (source) option.sources.set(source, (option.sources.get(source) || 0) + 1);
+      }
+      for (const key of styleTagsFor(r, false).keys()) ensure(key).declared++;
+    }
+    for (const key of draft) ensure(key);
+    ensure(null);
+    const sourceNames = {
+      tag: T('Etiqueta importada', 'Imported tag'),
+      plan: T('Plan de ventas', 'Take-profit plan'),
+      name: T('Sugerido por el nombre', 'Suggested by name'),
+    };
+    const withNamesLabel = T('Incluir sugerencias por nombre', 'Include name suggestions');
+    function sourceNote(o, withNames) {
+      if (o.key === null) return T('Sin datos de TP', 'No TP tags');
+      return (
+        [...o.sources]
+          .filter(([key]) => withNames || key !== 'name')
+          .map(([key, n]) => sourceNames[key] + (o.sources.size > 1 ? ' ' + fmt(n) : ''))
+          .join(' · ') ||
+        (o.count
+          ? T('Solo sugerencias', 'Suggestions only')
+          : T('Sin cierres en la selección', 'No closes in selection'))
+      );
+    }
+    const groups = [
+      ['style', T('Formas de salida', 'Exit styles')],
+      ['target', T('Objetivos TP', 'TP targets')],
+      ['tag', T('Etiquetas personalizadas', 'Custom tags')],
+      [null, T('Otros', 'Other')],
+    ];
+    const compare = new Intl.Collator(en ? 'en' : 'es', { numeric: true, sensitivity: 'base' });
+    const entries = [...options.values()];
+    entries.forEach((o, i) => {
+      o.index = i;
+    });
+    const clean = (s) =>
+      s
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+    const lists = groups
+      .map(([kind, title]) => {
+        const group = entries.filter((o) => (kind ? o.key?.startsWith(kind + ':') : o.key === null));
+        if (!group.length) return '';
+        group.sort((a, b) =>
+          kind === 'target'
+            ? Number(a.key.slice(7)) - Number(b.key.slice(7))
+            : compare.compare(styleLabels.get(a.key), styleLabels.get(b.key)),
+        );
+        const items = group
+          .map((o) => {
+            const label = styleLabels.get(o.key) ?? o.key;
+            const note = sourceNote(o, state.withNames);
+            o.terms = clean(
+              [
+                label,
+                kind === 'style' ? o.key.slice(6).replaceAll('-', ' ') : '',
+                kind === 'target' ? o.key.slice(7) + '%' : '',
+              ].join(' '),
+            );
+            const value = esc(o.key ?? 'unclassified');
+            return (
+              '<label class="styleChoice"><input type="checkbox" data-style-index="' +
+              o.index +
+              '" value="' +
+              value +
+              '" data-style-key="' +
+              value +
+              '"><span><b>' +
+              esc(label) +
+              '</b><small>' +
+              esc(note) +
+              '</small></span><strong>' +
+              fmt(o.count) +
+              '</strong></label>'
+            );
+          })
+          .join('');
+        return '<fieldset><legend>' + esc(title) + '</legend>' + items + '</fieldset>';
+      })
+      .join('');
+    const search = T('Buscar tipo u objetivo', 'Search styles or targets');
+    dialog(
+      '<form id="stylePanel" aria-labelledby="styleTitle"><h2 id="styleTitle">' +
+        esc(styleTitle) +
+        '</h2><p id="styleHelp">' +
+        T(
+          'Se deben cumplir todas las opciones marcadas. Cada cifra cuenta estrategias con cierres antes de aplicar este filtro. Las sugerencias por nombre pueden ser imprecisas.',
+          'Strategies must match every selection. Counts include strategies with closes before this filter. Suggestions based on names may be inaccurate.',
+        ) +
+        '</p><label class="nameSuggestions" ' +
+        (hasSuggestions || !state.withNames ? '' : 'hidden') +
+        '><input type="checkbox" id="withNames" ' +
+        (state.withNames ? 'checked' : '') +
+        '>' +
+        withNamesLabel +
+        '</label><input type="search" id="styleSearch" aria-label="' +
+        search +
+        '" placeholder="' +
+        search +
+        '" aria-controls="styleOptions" autocomplete="off"><div id="styleOptions">' +
+        lists +
+        '<p id="styleEmpty" hidden>' +
+        T('No hay coincidencias.', 'No matching options.') +
+        '</p></div><div class="styleActions"><strong id="stylePreview" role="status" aria-live="polite"></strong>' +
+        '<button type="button" id="styleClear">' +
+        T('Quitar todos', 'Clear all') +
+        '</button><button type="submit" id="styleApply" class="primaryAction">' +
+        T('Aplicar', 'Apply') +
+        '</button></div></form>',
+    );
+
+    function searchOptions() {
+      const query = clean($('styleSearch').value.trim());
+      for (const o of entries) o.input.closest('label').hidden = !o.terms.includes(query);
+      for (const group of $('styleOptions').querySelectorAll('fieldset'))
+        group.hidden = !group.querySelector('label:not([hidden])');
+      $('styleEmpty').hidden = !!$('styleOptions').querySelector('fieldset:not([hidden])');
+    }
+    function preview() {
+      for (const o of entries) {
+        o.input.checked = draft.has(o.key);
+        const count = $('withNames').checked ? o.count : o.declared;
+        const item = o.input.closest('label');
+        item.querySelector('strong').textContent = fmt(count);
+        item.querySelector('small').textContent = sourceNote(o, $('withNames').checked);
+        o.input.disabled = !count && !o.input.checked;
+      }
+      const keys = [...draft];
+      const n = stylePool.filter((r) => matchesStyles(r, keys, $('withNames').checked)).length;
+      $('stylePreview').textContent =
+        fmt(n) + ' / ' + fmt(stylePool.length) + T(' estrategias', ' strategies');
+      $('styleClear').disabled = !draft.size && $('withNames').checked;
+    }
+    for (const input of $('styleOptions').querySelectorAll('input')) {
+      const option = entries[Number(input.dataset.styleIndex)];
+      const key = option.key;
+      option.input = input;
+      input.onchange = () => {
+        if (input.checked) {
+          if (key === null) draft.clear();
+          else draft.delete(null);
+          draft.add(key);
+        } else draft.delete(key);
+        preview();
+      };
+    }
+    $('withNames').onchange = preview;
+    $('styleSearch').oninput = searchOptions;
+    $('styleClear').onclick = () => {
+      draft.clear();
+      $('withNames').checked = true;
+      $('styleSearch').value = '';
+      searchOptions();
+      preview();
+      $('styleSearch').focus();
+    };
+    $('stylePanel').onsubmit = (event) => {
+      event.preventDefault();
+      const withNames = !draft.size || $('withNames').checked;
+      const changed =
+        withNames !== state.withNames ||
+        draft.size !== state.styles.length ||
+        state.styles.some((key) => !draft.has(key));
+      if (changed) remember(false);
+      $('detail').close();
+      if (changed) {
+        state.withNames = withNames;
+        state.styles = [...draft];
+        state.page = state.calId = 0;
+        state.wonOn = '';
+        chart.at = -1;
+        render();
+      }
+      $('styleFilter').focus({ preventScroll: true });
+    };
+    preview();
+    $('styleSearch').focus({ preventScroll: true });
+  }
+
+  function resetImpactFilters() {
+    return { token: '', minTrades: 0, minLoss: 0, unit: null };
+  }
+
+  function setupImpactFilters() {
+    const bar = document.createElement('div');
+    bar.id = 'impactBar';
+    bar.hidden = true;
+    const tokenHint = T('Moneda o dirección', 'Token or address');
+    bar.innerHTML = `<div class="impactInputs" role="group" aria-label="${T('Filtros de impacto', 'Loss impact filters')}">
+      <input id="impactToken" type="search" maxlength="256" autocomplete="off" spellcheck="false" aria-label="${tokenHint}" placeholder="${tokenHint}" title="${T('Moneda del peor cierre. Las direcciones distinguen mayúsculas.', 'Worst trade token. Addresses are case-sensitive.')}">
+      <label title="${T('Cierres de la estrategia ese día', 'Strategy closes on that day')}">${T('Mín. cierres', 'Min. trades')}
+        <input id="impactMinTrades" type="number" min="0" step="1" inputmode="numeric" placeholder="0"></label>
+      <label title="${T('Importe de la peor pérdida del día. Usa un número positivo.', 'Size of the worst loss that day. Enter a positive amount.')}"><span>${T('Pérdida mín.', 'Min. loss')} <span id="impactLossUnit"></span></span>
+        <input id="impactMinLoss" type="number" min="0" step="any" inputmode="decimal" placeholder="0"></label>
+      <button id="impactClear" type="button">${T('Limpiar', 'Clear')}</button>
+    </div>
+    <div class="impactTotals" role="status" aria-atomic="true">
+      <span>${T('Casos', 'Cases')} <b id="impactCount"></b></span>
+      <span>${T('PnL real', 'Actual PnL')} <b id="impactActual"></b></span>
+      <span title="${T('Suma sin el peor cierre de cada caso visible', 'Total without the worst trade in each visible case')}">${T('PnL simulado', 'Simulated PnL')} <b id="impactSimulated"></b></span>
+    </div>`;
+    $('note').before(bar);
+    const token = $('impactToken');
+    token.oninput = token.onchange = () => {
+      if (token.value === state.impactFilters.token) return;
+      state.impactFilters.token = token.value;
+      render();
+    };
+    for (const [id, key] of [
+      ['impactMinTrades', 'minTrades'],
+      ['impactMinLoss', 'minLoss'],
+    ]) {
+      const input = $(id);
+      input.oninput = input.onchange = () => {
+        if (!input.validity.valid) return;
+        const value = input.valueAsNumber || 0;
+        if (key === 'minTrades' && !Number.isSafeInteger(value)) return;
+        if (state.impactFilters[key] === value) return;
+        state.impactFilters[key] = value;
+        render();
+      };
+      input.onblur = () => {
+        input.value = state.impactFilters[key] || '';
+      };
+    }
+    $('impactClear').onclick = () => {
+      state.impactFilters = resetImpactFilters();
+      render();
+      token.focus({ preventScroll: true });
+    };
+  }
+
+  function applyImpactFilters(cases) {
+    const f = state.impactFilters;
+    if (f.unit !== state.unit) {
+      f.minLoss = 0;
+      f.unit = state.unit;
+    }
+    $('impactLossUnit').textContent = unitName();
+    if ($('impactToken').value !== f.token) $('impactToken').value = f.token;
+    if (document.activeElement !== $('impactMinTrades')) $('impactMinTrades').value = f.minTrades || '';
+    if (document.activeElement !== $('impactMinLoss')) $('impactMinLoss').value = f.minLoss || '';
+    $('impactClear').disabled = !(f.token || f.minTrades || f.minLoss);
+
+    const query = f.token.trim(),
+      symbol = query.toLowerCase(),
+      // Fixed USD uses native SOL until display. Daily USD is converted in calc().
+      rate = state.unit === 'USD' ? BASE.rate : 1;
+    const filtered = cases.filter(({ t, token }) => {
+      if (t.n < f.minTrades) return false;
+      if (query && !(token[3] || '').toLowerCase().includes(symbol) && !(token[4] || '').includes(query))
+        return false;
+      const loss = Math.abs(t.low) * rate;
+      return loss >= f.minLoss || f.minLoss - loss <= Number.EPSILON * f.minLoss;
+    });
+
+    const total = (key) =>
+      filtered.length ? amount(+filtered.reduce((sum, { t }) => sum + t[key], 0).toFixed(11)) : '—';
+    $('impactCount').textContent = fmt(filtered.length) + ' / ' + fmt(cases.length);
+    $('impactActual').textContent = total('p');
+    $('impactSimulated').textContent = total('wo');
+    $('impactActual').classList.toggle('down', !!filtered.length);
+    $('impactSimulated').classList.toggle('up', !!filtered.length);
+    return filtered;
+  }
+
   function flips() {
     const result = [];
     for (const d of period.slice().reverse()) {
@@ -1724,6 +2099,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
   }
   const resetImpactSort = () => ({ by: 'date', dir: -1 });
   state.impactSort = resetImpactSort();
+  state.impactFilters = resetImpactFilters();
   const tokenLabel = (token) => token[3] || token[2] + ' CT';
   const impactDefs = () => [
     ['name', T('Estrategia', 'Strategy'), (x) => x.r.name, 360],
@@ -1747,8 +2123,8 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     const a = impactRows,
       n = rows.reduce((a, x) => a + x.red, 0);
     return [
-      [n, T('Casos en rojo', 'Losing results'), 'down'],
-      [a.length, T('Cambiarían a verde', 'Would turn green'), 'up'],
+      [n, T('Casos en rojo del período', 'Period losing results'), 'down'],
+      [a.length, T('Cambiarían a verde · visibles', 'Would turn green · shown'), 'up'],
       [new Set(a.map((y) => y.d)).size, T('Fechas distintas', 'Distinct dates'), ''],
       [new Set(a.map((y) => y.r.id)).size, T('Estrategias afectadas', 'Strategies affected'), ''],
     ]
@@ -1760,6 +2136,12 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
   }
   function impactTable() {
     const a = impactRows;
+    if (!a.length && !$('impactClear').disabled)
+      return (
+        '<div class="empty">' +
+        T('Ningún caso coincide con los filtros de impacto.', 'No cases match these impact filters.') +
+        '</div>'
+      );
     if (!a.length)
       return T(
         '<div class="empty">En estas fechas ningún día rojo habría pasado a verde al quitar un solo cierre.</div>',
@@ -2867,25 +3249,8 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       2 * eq('hard')
     );
   }
-  function compactBrief(x) {
-    const s = setupOf(x.r),
-      v = sample(briefOps(x));
-    const line = s
-      ? [
-          planStage(s),
-          solSize(s.size),
-          entryRule(s),
-          tpText(s),
-          s.hard ? 'SL ' + hardText(s) : 'Trail ' + (s.trail[0]?.[1] || 0) + '%',
-        ]
-      : [
-          T('Compra mediana ', 'Median buy ') + v.size,
-          v.known ? T('Duración ', 'Hold ') + v.duration : T('Observado', 'Observed'),
-        ];
-    return `<button class="briefLink" data-row="${x.r.id}"><span>${line.join(' · ')}</span><b>${briefTitle()} ↗</b></button>`;
-  }
-  function compareFacts() {
-    const [x, y] = scene.people;
+  function compareFacts(y, key) {
+    const [x] = scene.people;
     if (!y) return '';
     const a = setupOf(x.r),
       b = setupOf(y.r),
@@ -2951,10 +3316,10 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     const title = paired
       ? T('Comparar reglas', 'Compare rules')
       : T('Comparar actividad', 'Compare activity');
-    return `<details class="facts"><summary><b>${title}</b><span>${line}</span></summary><div class="factBody">
- <div class="factRow factHeading"><span>${T('Estrategia', 'Strategy')}</span><b>A · ${kName(x)}</b><b>B · ${kName(y)}</b></div>
+    return `<details class="facts"><summary><b>A / ${key} · ${title}</b><span>${line}</span></summary><div class="factBody">
+ <div class="factRow factHeading"><span>${T('Estrategia', 'Strategy')}</span><b>A · ${kName(x)}</b><b>${key} · ${kName(y)}</b></div>
  ${paired ? (different.length ? '<h4>' + T('Diferencias actuales', 'Current differences') + '</h4>' + different.map(view).join('') : '') + (same.length ? '<h4>' + T('Reglas en común', 'Shared rules') + '</h4>' + same.map(view).join('') : '') : '<div class="briefFoot">' + T('Faltan reglas históricas verificadas para comparar ambas configuraciones.', 'Historical rules are unavailable for at least one strategy. Only observed results are compared.') + '</div>'}
- <h4>${T('Cierres observados', 'Observed closes')} · ${basisName(chart.basis)} · A ${vx.n} / B ${vy.n}</h4>${obs.map(view).join('')}
+ <h4>${T('Cierres observados', 'Observed closes')} · ${basisName(chart.basis)} · A ${vx.n} / ${key} ${vy.n}</h4>${obs.map(view).join('')}
  <div class="briefFoot">${paired && !demo ? T('Reglas importadas. ', 'Imported rules. ') : paired ? T('Reglas clave de ejemplo. Pueden variar en fechas anteriores. ', 'Key rules for this demo. Earlier rules may differ. ') : ''}${T('Las medianas se calculan sobre los cierres seleccionados.', 'Medians reflect the selected closes.')}</div></div></details>`;
   }
 
@@ -2999,8 +3364,8 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
         '<button class="plainbtn" data-chart="' +
         n +
         T(
-          '">Ver gráficas</button> <button class="plainbtn" data-focus="',
-          '">View charts</button> <button class="plainbtn" data-focus="',
+          '">Comparar</button> <button class="plainbtn" data-focus="',
+          '">Compare</button> <button class="plainbtn" data-focus="',
         ) +
         identifier(r) +
         T(
@@ -3074,7 +3439,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       body =
         '<button class="plainbtn" data-chart="' +
         n +
-        T('">Ver gráficas</button><p class="', '">View charts</button><p class="') +
+        T('">Comparar</button><p class="', '">Compare</button><p class="') +
         (v.p < 0 && v.wo > 0 ? 'turns' : '') +
         '">' +
         desc +
@@ -3185,7 +3550,8 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
   <p>A green day means more strategies gained than lost. Net PnL adds the actual amounts, so it can be negative on a majority-green day. A dash means no closes or no data.</p>
   <p>Win rate counts profitable closes. Return divides total net PnL by total cost in SOL. Daily USD uses each date’s price. Fixed USD uses one reference price. Prices are estimates. Missing prices disable unavailable conversions.</p>
   <p>Click any name for daily history and any date cell for its trades. H marks archived strategies. The small row numbers are display labels. Use the source ID for imports.</p>
-  <h3>Charts</h3><p>Compare two strategies on shared days, on matching contracts and dates, or for the full period. Token matching excludes missing addresses. The total includes all matching closes for each side.</p>
+  <h3>Compare</h3><p>Pick A to suggest up to three matches. You can replace, add or remove B, C and D. Shared days requires closes from everyone. Same tokens also requires the same address and close date. Full period includes non-overlapping dates.</p>
+  <p>Heatmap shows daily PnL. Drawdown measures how far cumulative PnL fell below its highest daily close, starting from zero. Days without closes have no result. Select a date to inspect trades.</p>
   <h3>Calendar &amp; Ranking</h3><p>Choose a day to follow its winners. Streaks count consecutive calendar days. A flat day or a day without trades ends a streak. Table and Ranking share day filters.</p>
   <h3>Loss Impact</h3><p>This retrospective view removes the single worst losing close per strategy per day. Original totals and filters stay unchanged.</p>
   <button id="learnImport" class="plainbtn">Import data</button>`,
@@ -3649,7 +4015,19 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     save(0);
   }
 
-  const chart = { id: null, vs: 0, mode: 'daily', at: -1, basis: 'days', auto: true };
+  const initialChart = () => ({
+    id: null,
+    peers: [],
+    mode: 'cumulative',
+    at: -1,
+    basis: 'days',
+    auto: true,
+    market: false,
+  });
+  const chart = initialChart();
+  function selectAnchor(id) {
+    Object.assign(chart, { id, peers: [], auto: true, basis: 'days', at: -1 });
+  }
   let scene = null;
   const iconUse = (i) => '<svg aria-hidden="true"><use href="#' + i + '"/></svg>';
   const allMode = () => T('Todo el período', 'Full period');
@@ -3695,7 +4073,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
   function relate(a, b) {
     const days = common(a.days, b.days),
       pairs = common(a.pairs, b.pairs);
-    const tokens = new Set([...pairs].map((x) => x.split('|')[1])).size;
+    const tokens = new Set([...pairs].map((x) => x.slice(11))).size;
     const fam = !!a.family && a.family === b.family,
       stage = a.stage !== 'other' && a.stage === b.stage;
     const ratio = (n, u, v) => n / Math.max(1, u.size + v.size - n);
@@ -3738,156 +4116,219 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       .filter(Boolean)
       .join(' · ');
   }
+  const roles = 'ABCD';
+  const modeLabels = {
+    cumulative: T('PnL acumulado', 'Cumulative PnL'),
+    daily: T('PnL diario', 'Daily PnL'),
+    heatmap: T('Mapa de calor', 'Heatmap'),
+    drawdown: T('Caída', 'Drawdown'),
+    win: T('Acierto', 'Win rate'),
+    ret: T('Rend. (SOL)', 'Return (SOL)'),
+  };
+  const seriesPalette = (night) =>
+    night ? ['#68bcff', '#c3a0ff', '#ffae5b', '#46dcba'] : ['#0362b0', '#7a42bf', '#b65405', '#007f6b'];
+  const daysText = (n) => fmt(n) + T(n === 1 ? ' día' : ' días', n === 1 ? ' day' : ' days');
+  const tokensText = (n) => fmt(n) + T(n === 1 ? ' moneda' : ' monedas', n === 1 ? ' token' : ' tokens');
+  const moneyMagnitude = (v) => amount(v).replace(/^\+/, '');
   function prepareScene() {
     const pool = rows.map(profile);
     const a = pool.find((p) => p.id === chart.id) || pool[0];
-    if (chart.id !== a.id) {
-      chart.id = a.id;
-      chart.auto = true;
-      chart.vs = 0;
-      chart.at = -1;
-    }
+    if (chart.id !== a.id) selectAnchor(a.id);
     const alternatives = pool
       .filter((p) => p !== a)
       .map((p) => relate(a, p))
       .sort(pairOrder);
     const similar = alternatives.filter((p) => p.eligible);
-    let b = alternatives.find((p) => p.id === chart.vs);
-    if (!b && chart.auto !== false) {
-      b = similar[0];
-      chart.basis = 'days';
-    }
-    chart.vs = b?.id || 0;
-    if (!b || !b.daysTogether.size || (chart.basis === 'tokens' && !b.tokens)) chart.basis = 'full';
-    const subset = !b || chart.basis === 'full' ? null : chart.basis === 'days' ? b.daysTogether : b.shared;
-    const people = (b ? [a, b] : [a]).map((p) => {
-      if (!subset) return p.x;
-      let days = {};
-      for (const d of p.days) {
-        let ops =
-          chart.basis === 'days'
-            ? subset.has(d)
-              ? p.x.r.days[d]
-              : []
-            : p.x.r.days[d].filter((z) => z[4] && subset.has(d + '|' + z[4]));
-        if (ops.length) days[d] = ops;
+    let peers;
+    if (chart.auto) {
+      // Keep at least one date in common across all suggested strategies.
+      let overlap = a.days;
+      peers = [];
+      for (const candidate of similar) {
+        const shared = common(overlap, candidate.daysTogether);
+        if (!shared.size) continue;
+        peers.push(candidate);
+        overlap = shared;
+        if (peers.length === roles.length - 1) break;
       }
-      return calc({ ...p.x.r, days }, period);
-    });
-    const used = period.filter((d) => people.some((x) => x.ds[d].n));
+    } else {
+      peers = chart.peers.map((id) => alternatives.find((p) => p.id === id)).filter(Boolean);
+    }
+    chart.peers = peers.map((p) => p.id);
+    const group = [a, ...peers],
+      full = group.map((p) => p.x);
+    let basis = peers.length ? chart.basis : 'full';
+    let result = compareGroup(full, period, basis);
+    const fallback = !result.used.length;
+    if (fallback) {
+      basis = result.commonDays.size ? 'days' : 'full';
+      result = compareGroup(full, period, basis);
+    }
+    chart.basis = basis;
+    const { people, used, known } = result;
     const dates = period.slice(period.indexOf(used[0]), period.indexOf(used.at(-1)) + 1);
-    const count =
-      people.length === 2 ? used.filter((d) => people.every((x) => x.ds[d].n)).length : used.length;
-    scene = { pool, a, b, alternatives, similar, people, dates, used, count };
+    const series = people.map((x) => ({
+      ...compareSeries(x, dates),
+      win: dates.map((d) => x.ds[d].rate),
+      ret: dates.map((d) => (x.ds[d].n ? x.ds[d].ret : null)),
+    }));
+    const partial = known.some((n, i) => n < full[i].t.n);
+    scene = { pool, a, group, alternatives, similar, ...result, dates, series, partial, fallback };
     if (!dates[chart.at]) chart.at = dates.length - 1;
   }
   function card(x, i) {
-    const t = x.t,
-      r = x.r,
-      sel = i ? 'B' : 'A',
-      kpi = (label, v) => ' <div><small>' + label + '</small><strong>' + v + '</strong></div>';
-    return `<article class="pairCard pc${i}"><div class="pcTop"><button data-pick="${sel}" class="who" title="${kName(x)}"><span class="mark">${sel}</span><span><small>${identifier(r)} &nbsp; / &nbsp; ${r.arch ? T('ARCHIVADA', 'ARCHIVED') : T('ACTUAL', 'CURRENT')}</small><strong>${name(r)}</strong></span><span class="chev">⌄</span></button>
- ${i ? '<button class="removeB" data-solo="1" aria-label="' + T('Quitar comparación', 'Remove comparison') + '">×</button>' : ''}</div>
- <div class="pcMetrics">${kpi('PnL · ' + unitName(), '<span class="' + cls(t.p) + '">' + amount(t.p) + '</span>')}${kpi(T('Rend. (SOL)', 'Return (SOL)'), pct(t))}${kpi(T('Acierto', 'Win rate'), wr(t) + ' <em>' + fraction(t) + '</em>')}${kpi(T('Días + / −', 'Days + / −'), '<span class="up">' + x.green + '</span> / <span class="down">' + x.red + '</span>')}</div>
- <div class="pulseLine" aria-hidden="true">${scene.dates.map((d) => '<i class="' + (x.ds[d].n ? cls(x.ds[d].p) : '') + '"></i>').join('')}</div>${compactBrief(x)}</article>`;
+    const letter = roles[i],
+      t = x.t,
+      r = x.r;
+    const dd = scene.series[i].maxDrawdown;
+    const label = identifier(r) + ' · ' + name(r);
+    const open = T('Ver cierres de ', 'Inspect trades for ') + name(r);
+    return `<article class="pairCard cp${i}" data-id="${r.id}">
+      <div class="pcTop">
+        <button data-pick="${letter}" class="who" title="${label}" aria-label="${T('Cambiar', 'Change')} ${letter} · ${label}">
+          <span class="mark">${letter}</span>
+          <span><small>${identifier(r)} · ${r.arch ? T('ARCHIVADA', 'ARCHIVED') : T('ACTUAL', 'CURRENT')}</small><strong>${name(r)}</strong></span>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6l5 5 5-5"/></svg>
+        </button>
+        ${i ? `<button class="removeB" data-remove="${letter}" aria-label="${T('Quitar', 'Remove')} ${letter}">×</button>` : ''}
+      </div>
+      <button class="cmpStats" data-row="${r.id}" title="${open}">
+        <span class="cmpNet"><strong class="${cls(t.p)}" data-kpi="pnl">${amount(t.p)}</strong> ${unitName()} <span>↗</span></span>
+        <span class="cmpNumbers">
+          <span>${T('Cierres', 'Trades')}<b data-kpi="trades">${fmt(t.n)}</b></span>
+          <span>${T('Acierto', 'Win rate')}<b>${wr(t)}</b></span>
+          <span>${T('Caída máx.', 'Max DD')}<b data-kpi="dd">${moneyMagnitude(dd)}</b></span>
+        </span>
+      </button>
+      <div class="cmpMeta"><span>${daysText(x.active)}</span><span>${T('Rend.', 'Return')} ${pct(t)}</span><span><b class="up">${x.green} ↑</b> <b class="down">${x.red} ↓</b></span></div>
+    </article>`;
+  }
+  function awards() {
+    const { people, series } = scene;
+    if (people.length < 2) return '';
+    const metrics = [
+      [
+        'M5 3h14v5a7 7 0 0 1-14 0zm0 2H2v2q0 5 5 5m12-7h3v2q0 5-5 5m-5 3v5m-5 1h10',
+        T('Mayor PnL', 'Highest PnL'),
+        (x) => (x.t.p > 0 ? x.t.p : null),
+        amount,
+      ],
+      [
+        'M21 12a9 9 0 1 1-9-9m5 9a5 5 0 1 1-5-5m0 5 9-9m-3-1v4h4',
+        T('Mejor acierto', 'Best win rate'),
+        (x) => (x.t.w ? x.t.rate : null),
+        (v) => v.toFixed(1) + '%',
+      ],
+      [
+        'M12 2 3 6v5q1 7 9 11 8-4 9-11V6ZM8 12l3 3 5-6',
+        T('Menor caída', 'Lowest drawdown'),
+        (_, i) => -series[i].maxDrawdown,
+        (v) => moneyMagnitude(-v),
+      ],
+      [
+        'M3 17l6-6 4 4 8-10m-6 0h6v6M4 21h16',
+        T('Mejor racha', 'Best streak'),
+        (x) => x.longest || null,
+        daysText,
+      ],
+    ];
+    return (
+      '<div class="cmpAwards">' +
+      metrics
+        .map(([path, label, get, format]) => {
+          const values = people.map(get),
+            best = Math.max(...values.filter((v) => v != null));
+          const winners = values
+            .map((v, i) =>
+              v === best ? `<b class="cp${i}" title="${name(people[i].r)}">${roles[i]}</b>` : '',
+            )
+            .join('');
+          return `<div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg><span>${label}<strong>${winners} ${winners ? format(best) : '—'}</strong></span></div>`;
+        })
+        .join('') +
+      '</div>'
+    );
+  }
+  function coverageLine() {
+    const { people, commonDays, tokens, partial, known, used } = scene;
+    if (people.length === 1)
+      return `<span>${daysText(used.length)} · ${T('Elige otra estrategia para comparar.', 'Choose another strategy to compare.')}</span>`;
+    const shared = commonDays.size;
+    const dayLabel =
+      daysText(shared) + T(shared === 1 ? ' común' : ' comunes', shared === 1 ? ' in common' : ' in common');
+    const tokenLabel = known.some((n) => !n)
+      ? T('Sin ID de token', 'Missing token IDs')
+      : tokensText(tokens) + T(tokens === 1 ? ' común' : ' comunes', ' in common');
+    const warning = !shared
+      ? T('Sin fechas comunes. Se muestra todo el período.', 'No shared dates. Showing the full period.')
+      : chart.basis === 'tokens' && used.length < 3
+        ? T('Pocas fechas con esas monedas', 'Few matching dates')
+        : shared < 3
+          ? T('Pocas fechas comunes', 'Limited overlap')
+          : '';
+    return `<span>${dayLabel}</span>${tokens ? `<button data-tokenlist="1">${tokenLabel} ↗</button>` : `<span>${tokenLabel}</span>`}
+      ${partial && known.every(Boolean) ? `<span class="limited">${T('IDs parciales', 'Partial IDs')}</span>` : ''}
+      ${warning ? `<span class="limited">${warning}</span>` : ''}`;
   }
   function chartView() {
     prepareScene();
-    const { a, b, people, dates, similar, count } = scene;
-    const others = similar.filter((x) => x !== b).slice(0, 3);
-    const basis = b
-      ? ['days', 'tokens', 'full']
-          .map(
-            (k) =>
-              '<button data-basis="' +
-              k +
-              '" class="' +
-              (chart.basis === k ? 'on' : '') +
-              '" aria-pressed="' +
-              (chart.basis === k) +
-              '" ' +
-              ((k === 'days' && !b.daysTogether.size) || (k === 'tokens' && !b.tokens) ? 'disabled' : '') +
-              '>' +
-              basisName(k) +
-              '</button>',
-          )
-          .join('')
-      : '';
-    const modes = [
-      ['daily', T('PnL diario', 'Daily PnL')],
-      ['cumulative', T('Acumulado', 'Cumulative')],
-      ['win', T('Acierto', 'Win rate')],
-      ['ret', T('Rend. (SOL)', 'Return (SOL)')],
-    ]
-      .map(
-        ([k, l]) =>
-          '<button data-mode="' +
-          k +
-          '" class="' +
-          (chart.mode === k ? 'on' : '') +
-          '" aria-pressed="' +
-          (chart.mode === k) +
-          '">' +
-          l +
-          '</button>',
-      )
-      .join('');
-    const status = b
-      ? !b.daysTogether.size
-        ? T('Sin días comunes. Las fechas difieren.', 'No shared days. Dates differ.')
-        : why(b)
-      : '';
-    const coverage = b && (a.known < a.x.t.n || b.known < b.x.t.n);
-    const bar = b
-      ? `<div class="scopeLine"><div class="switch">${basis}</div><button class="why" data-explain="1">${iconUse('info')}${status}${coverage ? ' · ' + T('IDs parciales', 'Partial IDs') : ''}</button></div>`
-      : '';
-    const empty = `<button class="emptyB" data-pick="B"><span class="mark">B</span><strong>${T('Elegir comparación', 'Choose a comparison')}</strong><small>${similar.length ? T('Ver coincidencias', 'Browse matches') : T('Sin coincidencias claras en el período', 'No close match in this period')}</small></button>`;
-    const suggestions = others
-      .map(
-        (p) =>
-          `<button data-peer="${p.id}" class="alt"><b>${kName(p.x)}</b><small>${why(p)}</small></button>`,
-      )
-      .join('');
-    const note =
-      chart.basis === 'tokens'
-        ? T(
-            'Solo cierres con el mismo contrato y fecha de Texas.',
-            'Only closes with the same contract and Texas date.',
-          )
-        : chart.basis === 'days'
-          ? T(
-              'Todos los cierres de las fechas con actividad en ambas.',
-              'All closes on dates when both traded.',
+    const { people, dates, similar, commonDays, tokens, alternatives } = scene;
+    const add = people.length < roles.length && scene.pool.length > people.length;
+    const basis =
+      people.length > 1
+        ? `<div class="cmpSwitch" role="group" aria-label="${T('Base de comparación', 'Comparison basis')}">${[
+            'days',
+            'tokens',
+            'full',
+          ]
+            .map(
+              (k) =>
+                `<button data-basis="${k}" aria-pressed="${chart.basis === k}" ${(k === 'days' && !commonDays.size) || (k === 'tokens' && !tokens) ? 'disabled' : ''}>${basisName(k)}</button>`,
             )
-          : T(
-              'Todos los cierres del período de cada estrategia.',
-              'All closes in the selected period for each strategy.',
-            );
-    const extra =
-      b && count && chart.basis !== 'full'
-        ? '<span class="spread">A − B &nbsp; <b class="' +
-          cls(people[0].t.p - people[1].t.p) +
-          '">' +
-          amount(people[0].t.p - people[1].t.p) +
-          '</b></span>'
+            .join('')}</div>`
         : '';
-    return `<div class="arena">${bar}<div class="pairGrid">${card(people[0], 0)}${b ? card(people[1], 1) : empty}</div>
- <div class="caption"><span>${note} ${b && chart.basis === 'tokens' ? count + T(' días.', ' days.') : ''}</span>${b?.tokens ? '<button class="checkTokens" data-tokenlist="1">' + T('Ver monedas en común', 'View shared tokens') + ' ↗</button>' : ''}${extra}</div>
-
- <div class="plotControl"><div class="switch">${modes}</div><span>${dlabel(dates[0], dates.at(-1))} &nbsp; · &nbsp; ${T('Pulsa un día para ver cierres', 'Select a day for trades')}</span></div>
- <div class="plot"><canvas id="plotArea" role="img" aria-label="${T('Resultados, SOL y miedo y codicia por fecha', 'Results, SOL and Fear & Greed by date')}"></canvas></div><div class="scrub"><button id="readDate"></button><input type="range" aria-label="${T('Fecha de la gráfica', 'Chart date')}" min="0" max="${dates.length - 1}" id="scrub"><span id="readValues"></span></div>${compareFacts()}${others.length ? '<div class="peers"><button class="altTitle" data-pick="B">' + T('Estrategias similares', 'Similar strategies') + ' ↗</button>' + suggestions + '</div>' : ''}</div>`;
+    const next = roles[people.length];
+    const note =
+      !similar.length && chart.auto && alternatives.length
+        ? T('Sin coincidencias claras. Elige manualmente.', 'No close matches. Pick manually.')
+        : T('Hasta 4 estrategias', 'Up to 4 strategies');
+    return `<div class="compareView">
+      <div class="cmpScope">${basis}<div class="cmpOverlap">${coverageLine()}</div>
+      <button class="findPeers" data-autopeers="1" ${!similar.length ? 'disabled' : ''} title="${T('Sugerir según A', 'Suggest matches for A')}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2zm8-2v5m-2-2h4"/></svg>${T('Buscar similares', 'Find similar')}</button></div>
+      <div class="cmpGrid" data-count="${people.length + Number(add)}">
+        ${people.map(card).join('')}
+        ${add ? `<button class="addPeer" data-pick="${next}"><b>＋</b>${T('Añadir estrategia', 'Add strategy')} ${next}<small>${note}</small></button>` : ''}
+      </div>
+      <div class="cmpControls"><div class="cmpModes" role="group" aria-label="${T('Gráfica', 'Chart')}">${Object.entries(
+        modeLabels,
+      )
+        .map(
+          ([key, label]) =>
+            `<button data-mode="${key}" aria-pressed="${chart.mode === key}">${label}</button>`,
+        )
+        .join('')}</div>
+        <button data-market="1" aria-pressed="${chart.market}">SOL / USD · F&amp;G</button></div>
+      <div class="cmpPlot"><canvas id="plotArea" role="img"></canvas></div>
+      <div class="cmpRead"><button id="readDate"></button><div id="readValues"></div><input type="range" id="scrub" min="0" max="${dates.length - 1}" aria-label="${T('Fecha de la gráfica', 'Chart date')}"></div>
+      ${awards()}
+      ${people
+        .slice(1)
+        .map((y, i) => compareFacts(y, roles[i + 1]))
+        .join('')}
+      </div>`;
   }
   function openChooser(key) {
-    const isB = key === 'B';
-    const list = isB ? scene.alternatives : scene.pool;
-    dialog(`<div class="kicker">${isB ? T('COMPARAR CON', 'COMPARE WITH') + ' · ' + kName(scene.a.x) : T('ESTRATEGIA A', 'STRATEGY A')}</div><h2>${isB ? T('Encuentra una estrategia similar', 'Find a similar strategy') : T('Selecciona una estrategia', 'Choose a strategy')}</h2>
- <div class="chooseFilters"><div class="search">${iconUse('search')}<input type="search" id="seek" aria-label="Search" placeholder="${T('Nombre o número', 'Name or ID')}"></div><select id="category" aria-label="Group"><option value="all">${T('Todos los grupos', 'All groups')}</option>${[
+    const isB = key !== 'A';
+    const adding = roles.indexOf(key) >= scene.group.length;
+    const list = isB ? scene.alternatives.filter((p) => !adding || !chart.peers.includes(p.id)) : scene.pool;
+    dialog(`<div class="kicker">${isB ? key + T(' · COMPARAR CON A', ' · COMPARE WITH A') + ' · ' + kName(scene.a.x) : T('ESTRATEGIA A', 'STRATEGY A')}</div><h2>${isB ? T('Selecciona la estrategia ', 'Choose strategy ') + key : T('Selecciona una estrategia', 'Choose a strategy')}</h2>
+ <div class="chooseFilters"><div class="search">${iconUse('search')}<input type="search" id="seek" aria-label="${T('Buscar', 'Search')}" placeholder="${T('Nombre o número', 'Name or ID')}"></div><select id="category" aria-label="${T('Grupo', 'Group')}"><option value="all">${T('Todos los grupos', 'All groups')}</option>${[
    ...new Set(list.map((p) => p.family).filter(Boolean)),
  ]
    .sort()
    .map((g) => '<option>' + esc(g) + '</option>')
    .join('')}</select></div>
- <div class="chooseFilters">${isB ? '<select id="priority" aria-label="Sort suggestions"><option value="related">' + T('Similares', 'Similar first') + '</option><option value="tokens">' + T('Más monedas en común', 'Most shared tokens') + '</option><option value="days">' + T('Más días en común', 'Most shared days') + '</option><option value="alpha">A–Z</option></select>' : ''}<span id="found"></span></div>
+ <div class="chooseFilters">${isB ? '<select id="priority" aria-label="' + T('Ordenar sugerencias', 'Sort suggestions') + '"><option value="related">' + T('Similares', 'Similar first') + '</option><option value="tokens">' + T('Más monedas en común', 'Most shared tokens') + '</option><option value="days">' + T('Más días en común', 'Most shared days') + '</option><option value="alpha">A–Z</option></select>' : ''}<span id="found"></span></div>
  <div id="choices"></div><p>${T('Solo estrategias con cierres en las fechas y el grupo elegidos.', 'Only strategies with closes in this period and scope.')} ${period.length !== all.length ? '<button data-widen="' + key + '" class="plainbtn">' + T('Ver todo el historial', 'Search all history') + '</button>' : ''}</p>`);
     const refresh = () => {
       const term = $('seek').value.trim().toLowerCase(),
@@ -3922,7 +4363,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
         result
           .map(
             (p) =>
-              `<button data-selectrole="${key}" data-selectid="${p.id}"><span>${identifier(p.x.r)}</span><span><b>${name(p.x.r)}</b><small>${isB ? why(p) : [esc(p.family), p.x.r.arch ? T('Archivada', 'Archived') : T('Actual', 'Current'), p.days.size + (p.days.size === 1 ? T(' día', ' day') : T(' días', ' days'))].filter(Boolean).join(' · ')}</small></span>${isB && p.eligible ? '<em>' + T('Similar', 'Similar') + '</em>' : ''}<span>›</span></button>`,
+              `<button data-selectrole="${key}" data-selectid="${p.id}"><span>${identifier(p.x.r)}</span><span><b>${name(p.x.r)}</b><small>${isB ? why(p) : [esc(p.family), p.x.r.arch ? T('Archivada', 'Archived') : T('Actual', 'Current'), p.days.size + (p.days.size === 1 ? T(' día', ' day') : T(' días', ' days'))].filter(Boolean).join(' · ')}</small></span>${isB && chart.peers.includes(p.id) ? '<em>' + roles[chart.peers.indexOf(p.id) + 1] + '</em>' : isB && p.eligible ? '<em>' + T('Similar', 'Similar') + '</em>' : ''}<span>›</span></button>`,
           )
           .join('') || '<p>' + T('Sin resultados.', 'No results.') + '</p>';
       $('choices').scrollTop = 0;
@@ -3933,52 +4374,24 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     $('seek').focus();
   }
   function explainMatch() {
-    const { a, b } = scene;
-    dialog(
-      '<div class="kicker">A / B</div><h2>' +
-        T('Cómo se comparan', 'How these strategies match') +
-        '</h2><p>' +
-        T(
-          'Las sugerencias combinan contratos con la misma fecha de cierre, días activos y nombres. Para las actuales también se comparan el mercado, el rango de capitalización, entradas, salidas y filtros. El grupo se infiere del nombre. Las ganancias no influyen en el orden.',
-          'Suggestions use shared contracts on the same close date, active dates and name similarities. For current strategies, the comparison also weighs market, cap range, entry, exit and key filters. Groups are inferred from names. Profits never affect the order.',
-        ) +
-        '</p>' +
-        (b
-          ? chips([
-              [T('Días comunes', 'Shared days'), b.daysTogether.size],
-              [T('Monedas únicas', 'Distinct shared tokens'), b.tokens],
-              [T('Cierres con ID', 'Closes with IDs') + ' A', a.known + '/' + a.x.t.n],
-              [T('Cierres con ID', 'Closes with IDs') + ' B', b.known + '/' + b.x.t.n],
-            ]) +
-            '<p><b>A</b> · ' +
-            kName(a.x) +
-            '<br><b>B</b> · ' +
-            kName(b.x) +
-            '</p>'
-          : '') +
-        '<p><b>' +
-        basisName('days') +
-        '</b> · ' +
-        T(
-          'Incluye todos los cierres en los días en que ambas tuvieron cierres.',
-          'Includes all closes on days when both strategies closed trades.',
-        ) +
-        '</p><p><b>' +
-        basisName('tokens') +
-        '</b> · ' +
-        T(
-          'Exige el mismo contrato y la misma fecha de cierre en Texas. Incluye todos los cierres coincidentes. Puede haber distintas horas e importes de entrada. Un símbolo solo no basta.',
-          'Requires the same token address and Texas close date. All matching closes count. Entry times and amounts may differ. Symbols alone never qualify.',
-        ) +
-        '</p><p><b>' +
-        allMode() +
-        '</b> · ' +
-        T(
-          'Cada estrategia usa todos sus cierres del período. Las barras finas indican días verdes, rojos o sin resultado.',
-          'Each strategy uses all its closes in the period. The thin strips show profitable, losing and inactive or flat days.',
-        ) +
-        '</p>',
-    );
+    const { group, known, commonDays, tokens } = scene;
+    const rows = group
+      .map(
+        (p, i) =>
+          `<p><b>${roles[i]} · ${kName(p.x)}</b><br>${i ? why(p) + ' · ' : ''}${T('Cierres con dirección', 'Closes with addresses')} ${known[i]}/${p.x.t.n}</p>`,
+      )
+      .join('');
+    dialog(`<div class="kicker">${T('Comparar', 'Compare')} · PAPER</div><h2>${T('Cómo se eligen', 'How matching works')}</h2>
+      <p>${T(
+        'Elige A para buscar hasta tres estrategias con cierres en fechas comunes. Se valoran los mismos contratos en la misma fecha, los días activos, el nombre y, si existen, los grupos importados y las reglas actuales verificadas. El nombre por sí solo no confirma una coincidencia. El PnL no determina la selección.',
+        'Choose A to find up to three strategies with shared close dates. Matches consider token addresses on the same date, active days, names and any supplied group or verified current rules. A name alone cannot confirm a match. PnL does not affect selection.',
+      )}</p>
+      <h4>${T('Coincidencias con A', 'Overlap with A')}</h4>${rows}
+      ${group.length > 1 ? `<h4>${T('Todo el grupo', 'Whole group')} · ${daysText(commonDays.size)} · ${tokensText(tokens)}</h4>` : ''}
+      <p><b>${basisName('days')}</b> · ${T('Incluye los cierres en fechas en que todas tuvieron actividad.', 'All closes on dates when every strategy had a close.')}</p>
+      <p><b>${basisName('tokens')}</b> · ${T('Misma dirección completa y fecha de cierre en hora central (Chicago). Se incluyen las ventas parciales. Un símbolo no identifica una moneda.', 'Same full token address and Central close date (Chicago) across the group. Includes partial closes. Tickers alone do not identify a token.')}</p>
+      <p><b>${allMode()}</b> · ${T('Cada estrategia conserva todos sus cierres del período, aunque no coincidan las fechas.', 'Each strategy includes all its closes, even on different dates.')}</p>
+      <p>${T('Los premios comparan la muestra visible. La caída máxima usa los cierres diarios acumulados desde un saldo inicial de cero. La racha exige días naturales consecutivos. Un día sin datos no cuenta como un resultado de cero.', 'Awards compare the displayed sample. Maximum drawdown uses cumulative PnL at daily closes starting at zero. Streaks require consecutive calendar days. Missing activity never counts as a zero result.')}</p>`);
   }
   function chooseAction(q) {
     if (q.tokenlist) {
@@ -4000,354 +4413,440 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       openChooser(q.widen);
       return true;
     }
-    if (q.solo || q.peer || q.selectid || q.basis) {
-      if (!q.basis) remember(false);
-      if (q.selectid) $('detail').close();
-      if (q.solo) Object.assign(chart, { vs: 0, auto: false, basis: 'full' });
-      else if (q.basis) chart.basis = q.basis;
-      else if (q.selectrole === 'A')
-        Object.assign(chart, { id: +q.selectid, vs: 0, auto: true, basis: 'days' });
-      else Object.assign(chart, { vs: +(q.peer || q.selectid), auto: true, basis: 'days' });
-      chart.at = -1;
-      render();
+    if (q.market) {
+      chart.market = !chart.market;
+      document.querySelector('[data-market]').setAttribute('aria-pressed', String(chart.market));
+      drawPlot($('plotArea'));
       return true;
     }
-    return false;
+    if (!(q.remove || q.autopeers || q.selectid || q.basis)) return false;
+    remember(false);
+    if (q.selectid) $('detail').close();
+    if (q.basis) chart.basis = q.basis;
+    else if (q.autopeers || q.selectrole === 'A') selectAnchor(q.autopeers ? chart.id : Number(q.selectid));
+    else {
+      const ids = chart.peers.slice();
+      const i = roles.indexOf(q.remove || q.selectrole) - 1;
+      if (q.remove) ids.splice(i, 1);
+      else {
+        const id = Number(q.selectid),
+          old = ids.indexOf(id);
+        if (old >= 0) ids[old] = ids[i];
+        ids[i] = id;
+        if (!chart.peers.length) chart.basis = 'days';
+      }
+      chart.peers = ids;
+      chart.auto = false;
+    }
+    chart.at = -1;
+    render();
+    return true;
   }
 
   function matchedTable() {
-    const { a, b } = scene;
-    if (!b?.tokens) return;
-    const sums = (p) => {
-      const m = new Map();
-      for (const day of p.days)
-        for (const z of p.x.r.days[day]) {
-          const key = day + '|' + z[4];
-          if (!b.shared.has(key)) continue;
-          if (!m.has(key)) m.set(key, []);
-          m.get(key).push(z);
+    const { group, commonPairs, tokens } = scene;
+    if (!tokens || group.length < 2) return;
+    const maps = group.map((p) => {
+      const map = new Map();
+      for (const d of p.days)
+        for (const op of p.x.r.days[d]) {
+          const key = d + '|' + op[4];
+          if (!commonPairs.has(key)) continue;
+          if (!map.has(key)) map.set(key, []);
+          map.get(key).push(op);
         }
-      return m;
-    };
-    const A = sums(a),
-      B = sums(b);
-    const body = [...b.shared]
+      return map;
+    });
+    const delta = group.length === 2;
+    const body = [...commonPairs]
       .sort()
       .reverse()
-      .map((k) => {
-        const [day, addr] = k.split('|'),
-          x = score(A.get(k)),
-          y = score(B.get(k)),
-          coin = A.get(k)[0][3] || B.get(k)[0][3] || '—';
-        return `<tr><td>${dm(day)}</td><td title="${esc(addr)}"><strong>${esc(coin)}</strong><small>${esc(addr.slice(0, 5))}…${esc(addr.slice(-5))}</small></td>${[x, y].map((z) => '<td class="' + cls(z.p) + '">' + amount(z.p) + '<small>' + pct(z) + '</small></td>').join('')}<td class="${cls(x.p - y.p)}">${amount(x.p - y.p)}</td></tr>`;
+      .map((key) => {
+        const day = key.slice(0, 10),
+          addr = key.slice(11);
+        const coin = maps.map((m) => m.get(key)[0][3]).find(Boolean) || '—';
+        const values = maps.map((m) => score(m.get(key)));
+        const diff = values[0].p - values[1].p;
+        return `<tr><td>${dm(day)}</td><td title="${esc(addr)}"><strong>${esc(coin)}</strong><small>${esc(addr.slice(0, 5))}…${esc(addr.slice(-5))}</small></td>${values.map((v) => `<td class="${cls(v.p)}">${amount(v.p)}<small>${pct(v)} · ${v.n}</small></td>`).join('')}${delta ? `<td class="${cls(diff)}">${amount(diff)}</td>` : ''}</tr>`;
       })
       .join('');
-    dialog(`<div class="kicker">${basisName('tokens')} · ${unitName()}</div><h2>${b.tokens} ${T('monedas en común', 'shared tokens')}</h2><p>A · ${kName(a.x)}<br>B · ${kName(b.x)}</p>
- <p>${T('Una fila por contrato y día de cierre en Texas. Agrupa todos sus cierres. Los porcentajes indican rendimiento.', 'One row per contract and Texas close date. All closes for that token and date are combined. Percentages show return.')}</p>
- <div class="scroll"><table class="tokenMatch"><thead><tr><th>${T('Día', 'Date')}</th><th>${T('Moneda', 'Token')}</th><th>A · PnL</th><th>B · PnL</th><th>A − B</th></tr></thead><tbody>${body}</tbody></table></div>`);
+    dialog(`<div class="kicker">${basisName('tokens')} · ${unitName()}</div><h2>${tokensText(tokens)}</h2>
+      <p>${group.map((p, i) => roles[i] + ' · ' + kName(p.x)).join('<br>')}</p>
+      <p>${T('Una fila por dirección y fecha de cierre. Debajo del PnL se muestran el rendimiento en SOL y el número de cierres.', 'One row per address and close date. Return in SOL and the number of closes appear below PnL.')}</p>
+      <div class="scroll"><table class="tokenMatch"><thead><tr><th>${T('Día', 'Date')}</th><th>${T('Moneda', 'Token')}</th>${group.map((p, i) => `<th>${roles[i]} · PnL</th>`).join('')}${delta ? '<th>A − B</th>' : ''}</tr></thead><tbody>${body}</tbody></table></div>`);
   }
 
   function drawPlot(canvas, exporting = false) {
-    const { people, dates: period } = scene;
-    if (!people.length || !canvas) return;
+    if (!canvas || !scene?.people.length) return;
+    const { people, dates, series } = scene;
     const night = document.documentElement.classList.contains('night'),
-      fgInk = night ? '#fafafa' : '#18181b',
-      muted = night ? '#b2b2bd' : '#5d606b',
-      grid = night ? '#2a2a2e' : '#e5e5eb',
-      paper = night ? '#0d1014' : '#ffffff',
-      colors = night ? ['#7cc5ff', '#ffc76c'] : ['#006ab8', '#986006'],
-      gold = night ? '#ffb662' : '#b35c00',
-      sol = night ? '#7daeff' : '#2563eb';
-    const W = exporting ? 1280 : Math.max(290, Math.round(canvas.parentNode.clientWidth)),
-      small = W < 630,
-      top = exporting ? 124 : 0,
-      H = top + (small ? 470 : 438),
+      colors = seriesPalette(night),
+      ink = night ? '#ebf1fa' : '#18324a',
+      paper = night ? '#0d1014' : '#fff',
+      muted = night ? '#a3b2c5' : '#526779',
+      grid = night ? '#24303c' : '#dbe4ee',
+      guide = night ? '#63809b' : '#91a6b8';
+    const W = exporting ? 1320 : Math.max(255, Math.round(canvas.parentNode.clientWidth)),
+      small = W < 620,
+      top = exporting ? 146 : 0,
+      heat = chart.mode === 'heatmap',
+      bars = ['daily', 'ret'].includes(chart.mode),
+      percentage = ['win', 'ret'].includes(chart.mode),
+      fixed = state.unit === 'USD' && !percentage,
+      unit = percentage ? '%' : unitName(),
+      L = heat ? (small ? 36 : 53) : small ? 55 : 76,
+      R = W - (small ? 14 : 28),
+      n = dates.length,
+      dx = (R - L) / n,
+      cx = (i) => L + (i + 0.5) * dx,
+      at = Math.min(n - 1, Math.max(0, chart.at)),
+      current = dates[at],
+      y0 = top + 40,
+      mainHeight = heat
+        ? Math.max(110, people.length * (exporting ? 68 : 48))
+        : exporting
+          ? 295
+          : small
+            ? 202
+            : 222,
+      bottom = y0 + mainHeight,
+      foot = bottom + (chart.market ? 172 : 0),
+      H = foot + (exporting ? 70 : 37),
       scale = exporting ? 2 : Math.min(2, window.devicePixelRatio || 1);
     if (canvas.width !== Math.round(W * scale) || canvas.height !== Math.round(H * scale)) {
-      canvas.width = W * scale;
-      canvas.height = H * scale;
+      canvas.width = Math.round(W * scale);
+      canvas.height = Math.round(H * scale);
     }
     const c = canvas.getContext('2d');
     c.setTransform(scale, 0, 0, scale, 0, 0);
-    c.fillStyle = paper;
-    c.fillRect(0, 0, W, H);
-    function text(s, x, y, col = muted, size = 13, weight = 500, align = 'left', max = W) {
+    function rect(x, y, w, h, col, r = 0) {
       c.fillStyle = col;
-      c.textAlign = align;
-      c.textBaseline = 'middle';
-      c.font = weight + ' ' + size + 'px system-ui, sans-serif';
-      c.fillText(s, x, y, max);
+      if (!r) c.fillRect(x, y, w, h);
+      else {
+        c.beginPath();
+        c.roundRect(x, y, w, h, r);
+        c.fill();
+      }
     }
-    function line(x, y, u, v, color, width = 1) {
+    function text(value, x, y, col = muted, size = 12, weight = 500, align = 'left', width = W) {
+      c.font = weight + ' ' + size + 'px system-ui, sans-serif';
+      c.textBaseline = 'middle';
+      c.textAlign = align;
+      c.fillStyle = col;
+      c.fillText(String(value), x, y, Math.max(1, width));
+    }
+    function line(x, y, x2, y2, col, width = 1) {
       c.beginPath();
-      c.strokeStyle = color;
+      c.strokeStyle = col;
       c.lineWidth = width;
       c.moveTo(x, y);
-      c.lineTo(u, v);
+      c.lineTo(x2, y2);
       c.stroke();
     }
-    const n = period.length,
-      L = small ? 52 : 78,
-      R = W - (small ? 10 : 26),
-      dx = (R - L) / n,
-      cx = (i) => L + (i + 0.5) * dx;
-    const mode = chart.mode,
-      which =
-        mode === 'ret'
-          ? T('Rend. (SOL)', 'Return (SOL)')
-          : mode === 'win'
-            ? T('Acierto', 'Win rate')
-            : mode === 'daily'
-              ? T('PnL diario', 'Daily PnL')
-              : T('PnL acumulado', 'Cumulative PnL'),
-      cur = chart.at >= 0 && chart.at < n ? chart.at : n - 1,
-      day = period[cur];
-    const series = people.map((x) => {
-      let total = 0,
-        begun = false;
-      return period.map((d) => {
-        let z = x.ds[d];
-        if (z.n) {
-          total += z.p;
-          begun = true;
-        }
-        return mode === 'cumulative'
-          ? begun
-            ? total
-            : null
-          : z.n
-            ? mode === 'win'
-              ? z.rate
-              : mode === 'ret'
-                ? z.ret
-                : z.p
-            : null;
-      });
-    });
-    const solData = period.map((d) => BASE.sol[d] ?? null),
-      fear = period.map((d) => fg(d) ?? null);
-    const isPercent = mode === 'win' || mode === 'ret',
-      fixed = !isPercent && state.unit === 'USD';
-    if (fixed)
-      for (const values of series)
-        for (let i = 0; i < values.length; i++) if (values[i] != null) values[i] *= BASE.rate;
-    const values = series.flat().filter((v) => v != null),
-      abs = Math.max(0.0001, ...values.map(Math.abs)),
-      unit = 10 ** Math.floor(Math.log10(abs)),
-      max = (Math.ceil(((abs * (mode === 'daily' ? 1.29 : 1.04)) / unit) * 2) * unit) / 2;
-    const hi = mode === 'win' ? 100 : Math.max(...values) > 0 ? max : 0,
-      lo = mode === 'win' || Math.min(...values) >= 0 ? 0 : -max;
-    const validPrices = solData.filter(Number.isFinite),
-      sMin = validPrices.length ? Math.min(...validPrices) : 0,
-      sMax = validPrices.length ? Math.max(...validPrices) : 1,
-      margin = Math.max(0.25, (sMax - sMin) * 0.13);
-    const plotMax = hi === lo ? 1 : hi;
-    const format = (v) =>
-      v == null ? '—' : isPercent ? v.toFixed(1) + '%' : fixed ? mny(v, 'day') : amount(v);
-    const dates = period
-      .map((d, i) => i)
-      .filter((i) => i % Math.max(1, Math.ceil(n / Math.max(2, Math.floor((R - L) / 70)))) === 0);
-    if (exporting) {
-      text('Strategy Analysis', 24, 19, fgInk, 19, 750);
-      text('by VTCRYPTO', 24, 39, muted, 12, 600);
-      text(document.querySelector('.tagline').textContent, 232, 40, muted, 12, 400, 'left', W - 260);
-      text(
-        'PAPER     ' +
-          basisName(chart.basis) +
-          '    ·    ' +
-          dlabel(period[0], period.at(-1)) +
-          '   ·   ' +
-          (state.unit === 'day'
-            ? T('USD diario', 'Daily USD')
-            : state.unit === 'USD'
-              ? T('USD fijo', 'Fixed USD')
-              : 'SOL'),
-        232,
-        23,
-        fgInk,
-        16,
-        600,
-        'left',
-        W - 660,
-      );
-      text(sourceLabel + '     * ' + T('Día parcial', 'Partial day'), W - 28, 23, muted, 13, 500, 'right');
-      people.forEach((x, i) =>
-        text(
-          (i ? 'B' : 'A') + '    ' + x.r.name + '     ' + amount(x.t.p) + '   /   ' + wr(x.t),
-          24,
-          56 + 25 * i,
-          colors[i],
-          16,
-          650,
-          'left',
-          W - 48,
-        ),
-      );
-      line(24, 106, W - 24, 106, grid);
+    function dot(x, y, r, col) {
+      c.beginPath();
+      c.arc(x, y, r, 0, Math.PI * 2);
+      c.fillStyle = col;
+      c.fill();
     }
-    function panel(title, seq, bottom, height, low, high, palette, lab, bar = false) {
-      const Y = (v) => bottom - ((v - low) / (high - low)) * height,
-        base = bottom - height,
-        ty = base - 21;
-      text(title, small ? 5 : 14, ty, fgInk, small ? 12 : 15, 660, 'left', small ? W - 180 : W / 2);
-      if (!small) text(dateTitle(day), R - (seq.length === 2 ? 284 : 146), ty, muted, 13, 550, 'right');
-      const detail = seq.map(
-        (points, i) =>
-          (seq.length > 1 ? (i ? 'B  ' : 'A  ') : '') + (points[cur] == null ? '—' : lab(points[cur])),
+    const values = series.map((s) =>
+      s[heat ? 'daily' : chart.mode].map((v) => (v == null ? null : fixed ? v * BASE.rate : v)),
+    );
+    const format = (v) =>
+      v == null ? '—' : percentage ? v.toFixed(1) + '%' : fixed ? mny(v, 'day') : amount(v);
+    const title = modeLabels[chart.mode] + ' · ' + unit;
+    rect(0, 0, W, H, paper);
+    if (exporting) {
+      rect(0, 0, W, 4, colors[0]);
+      text('Strategy Analysis by VTCRYPTO', 24, 29, ink, 21, 760);
+      text(
+        sourceLabel +
+          '  ·  ' +
+          T('Comparar', 'Compare') +
+          '  /  ' +
+          basisName(chart.basis) +
+          '  /  ' +
+          dlabel(state.start, state.end),
+        W - 24,
+        28,
+        muted,
+        15,
+        570,
+        'right',
+        W - 440,
       );
-      detail.forEach((v, i) =>
+      const w = (W - 42) / people.length;
+      people.forEach((x, i) => {
+        const x0 = 21 + i * w;
+        rect(x0, 55, w - 8, 80, colors[i] + '12', 9);
         text(
-          v,
-          R - (detail.length - 1 - i) * (small ? 83 : 135),
-          ty,
-          palette[i],
-          small ? 12 : 15,
-          670,
-          'right',
-          small ? 81 : 133,
-        ),
-      );
-      let ticks = height > 120 ? 4 : 2;
-      for (let i = 0; i <= ticks; i++) {
-        let value = low + ((high - low) * i) / ticks,
-          y = Y(value);
-        line(L, y, R, y, Math.abs(value) < 1e-9 ? (night ? '#56565b' : '#a9a9b2') : grid);
-        text(
-          Math.abs(value) < 1e-10
-            ? '0'
-            : (Math.abs(value) > 999
-                ? +(value / 1000).toFixed(1) + 'k'
-                : +value.toFixed(Math.abs(value) < 1 ? 4 : 2)) + '',
-          L - 9,
-          y,
-          muted,
-          small ? 10 : 12,
-          500,
-          'right',
-          L - 10,
+          roles[i] + '   ' + identifier(x.r) + ' · ' + x.r.name,
+          x0 + 13,
+          73,
+          colors[i],
+          15,
+          680,
+          'left',
+          w - 30,
         );
+        text(
+          amount(x.t.p) +
+            ' ' +
+            unitName() +
+            '   /   ' +
+            wr(x.t) +
+            '   /   ' +
+            fmt(x.t.n) +
+            T(' cierres', ' trades'),
+          x0 + 13,
+          98,
+          ink,
+          14,
+          620,
+          'left',
+          w - 30,
+        );
+        text(
+          daysText(x.active) +
+            '   /   ' +
+            T('Caída máx. ', 'Max DD ') +
+            moneyMagnitude(series[i].maxDrawdown),
+          x0 + 13,
+          120,
+          muted,
+          13,
+          540,
+          'left',
+          w - 30,
+        );
+      });
+      text(document.querySelector('.tagline').textContent, 24, H - 17, muted, 13, 450, 'left', W - 570);
+      text(
+        (state.unit === 'day'
+          ? T('USD diario', 'Daily USD')
+          : fixed || state.unit === 'USD'
+            ? T('USD fijo', 'Fixed USD')
+            : 'SOL') +
+          '  ·  ' +
+          T('Corte ', 'Cutoff ') +
+          BASE.cut +
+          ' CT  ·  * ' +
+          T('Día parcial', 'Partial day'),
+        W - 24,
+        H - 17,
+        muted,
+        13,
+        500,
+        'right',
+        540,
+      );
+    }
+    text(title, small ? 5 : 14, top + 18, ink, small ? 12 : 15, 690, 'left', W * 0.55);
+    const heatHint = T('Pérdida  /  Ganancia  /  — Sin cierres', 'Loss  /  Profit  /  — No closes');
+    text(
+      heat && !small ? heatHint : dateTitle(current),
+      R,
+      top + 18,
+      muted,
+      small ? 11 : 13,
+      570,
+      'right',
+      W * 0.4,
+    );
+    // One common scale for all strategies in each plot. Missing days stay blank.
+    const range = (seq) => {
+      let low = Infinity,
+        high = -Infinity;
+      for (const s of seq)
+        for (const v of s)
+          if (v != null) {
+            low = Math.min(low, v);
+            high = Math.max(high, v);
+          }
+      return low === Infinity ? null : [low, high];
+    };
+    function axis(v) {
+      if (Math.abs(v) < 1e-12) return '0';
+      if (Math.abs(v) >= 10000) return +(v / 1000).toFixed(1) + 'k';
+      return String(+v.toPrecision(4));
+    }
+    function panel(seq, from, h, palette, kind, bar = false) {
+      const limits = range(seq);
+      if (!limits) {
+        text(T('Sin datos', 'No data'), (L + R) / 2, from + h / 2, muted, 13, 500, 'center');
+        return;
       }
-      const x = cx(cur);
-      c.fillStyle = night ? '#ffffff09' : '#00000007';
-      c.fillRect(x - dx / 2, base, dx, height);
-      line(x, base, x, bottom, night ? '#56565e' : '#b0afc1');
-      seq.forEach((vals, j) => {
-        let last = null;
-        const ink = palette[j],
-          bw = Math.max(1, Math.min(64, dx * 0.68) / seq.length);
-        vals.forEach((v, i) => {
+      let [lo, hi] = limits;
+      const denom = kind === 'win' || kind === 'fng',
+        context = kind === 'fng' || kind === 'price';
+      if (denom) {
+        lo = 0;
+        hi = 100;
+      } else if (kind === 'price') {
+        const margin = Math.max(0.25, (hi - lo) * 0.17);
+        hi += margin;
+        lo -= margin;
+      } else {
+        hi = Math.max(hi, 0);
+        lo = Math.min(lo, 0);
+        const delta = hi - lo;
+        if (delta === 0) {
+          if (kind === 'drawdown') lo = -1;
+          else hi = 1;
+        }
+        if (lo < 0) lo -= 0.09 * delta;
+        if (hi > 0) hi += 0.09 * delta;
+      }
+      const sy = (v) => from + ((hi - v) * h) / (hi - lo);
+      const ticks = context ? 2 : 4;
+      for (let j = 0; j <= ticks; j++) {
+        const v = lo + ((hi - lo) * j) / ticks,
+          y = sy(v);
+        line(L, y, R, y, grid);
+        if (j === ticks || j === 0 || Math.abs(sy(0) - y) > 14)
+          text(axis(v), L - 9, y, muted, small ? 10 : 11, 520, 'right', L - 13);
+      }
+      if (lo <= 0 && hi >= 0) {
+        line(L, sy(0), R, sy(0), guide, 1.2);
+        if (lo < 0 && hi > 0 && Math.min(sy(0) - from, from + h - sy(0)) > 12)
+          text('0', L - 9, sy(0), muted, 11, 600, 'right');
+      }
+      if (!exporting) {
+        rect(cx(at) - dx / 2, from, dx, h, night ? '#c5dfff09' : '#4168880a');
+        c.setLineDash([3, 4]);
+        line(cx(at), from, cx(at), from + h, guide);
+        c.setLineDash([]);
+      }
+      seq.forEach((s, k) => {
+        const width = Math.min(43, (dx * 0.82) / seq.length),
+          bw = Math.max(0.3, width * 0.88),
+          color = palette[k];
+        let prev = null;
+        s.forEach((v, i) => {
           if (v == null) {
-            last = null;
+            prev = null;
             return;
           }
           const x = cx(i),
-            y = Y(v);
+            y = sy(v);
           if (bar) {
-            const w = Math.max(0.8, bw - Math.min(3, bw * 0.12)),
-              left = x + (j - (seq.length - 1) / 2) * bw - w / 2,
-              h = Math.max(1.5, Math.abs(y - Y(0)));
-            c.fillStyle =
-              seq.length > 1
-                ? ink
-                : v > 0
-                  ? night
-                    ? '#49d8a2'
-                    : '#119660'
-                  : v < 0
-                    ? night
-                      ? '#ff717e'
-                      : '#d53f52'
-                    : muted;
-            c.beginPath();
-            c.roundRect(left, Math.min(y, Y(0)), w, h, Math.min(4, w / 3, h / 3));
-            c.fill();
-            if (dx > 85 && seq.length === 1)
-              text(
-                lab(v),
-                x,
-                Math.max(base + 8, Math.min(bottom - 8, y + (v >= 0 ? -11 : 11))),
-                h > height - 15 ? paper : fgInk,
-                12,
-                600,
-                'center',
-                dx - 6,
-              );
+            const mid = x + (k - (seq.length - 1) / 2) * width;
+            const bh = Math.max(1.3, Math.abs(y - sy(0)));
+            rect(mid - bw / 2, Math.min(y, sy(0)), bw, bh, color, Math.min(4, bw / 4, bh / 3));
           } else {
-            if (last) line(...last, x, y, ink, 2.3);
-            if (i === cur || n < 20 || !last || vals[i + 1] == null) {
-              c.beginPath();
-              c.fillStyle = ink;
-              c.arc(x, y, i === cur ? 4.8 : 2.8, 0, Math.PI * 2);
-              c.fill();
-              if (i === cur) {
-                c.lineWidth = 1.5;
-                c.strokeStyle = paper;
-                c.stroke();
-              }
+            if (prev) line(prev.x, prev.y, x, y, color, context ? 1.6 : 2.5);
+            if (!prev || s[i + 1] == null || (!context && dx > 32)) dot(x, y, context ? 2 : 3, color);
+            if (i === at && !exporting) {
+              dot(x, y, 5.7, paper);
+              dot(x, y, 4, color);
             }
-            last = [x, y];
+            prev = { x, y };
           }
         });
       });
     }
-    panel(
-      which + (isPercent ? ' (%)' : ' · ' + unitName()),
-      series,
-      top + 190,
-      149,
-      lo,
-      plotMax,
-      colors,
-      format,
-      mode === 'daily' || mode === 'ret',
-    );
-    panel(
-      'SOL / USD',
-      [solData],
-      top + 293,
-      52,
-      sMin - margin,
-      sMax + margin,
-      [sol],
-      (v) => '$' + v.toFixed(2),
-    );
-    panel('Fear & Greed', [fear], top + 396, 52, 0, 100, [gold], (v) => v + ' / 100');
-    dates.forEach((i) =>
+    if (heat) {
+      const [lo, hi] = range(values) || [0, 0],
+        bound = Math.max(Math.abs(lo), Math.abs(hi), 1e-12);
+      const h = mainHeight / people.length,
+        gap = Math.min(4, dx * 0.1);
+      values.forEach((s, k) => {
+        const y = y0 + k * h;
+        text(roles[k], L / 2, y + h / 2, colors[k], 16, 800, 'center');
+        s.forEach((v, i) => {
+          const x = L + dx * i,
+            tone =
+              v === null
+                ? grid
+                : v > 0
+                  ? night
+                    ? '#117253'
+                    : '#97e4c8'
+                  : v < 0
+                    ? night
+                      ? '#a33352'
+                      : '#ffacb5'
+                    : guide;
+          rect(x + gap / 2, y + 2, dx - gap, h - 4, paper);
+          c.globalAlpha = v === null ? 0.4 : v === 0 ? 0.25 : 0.27 + 0.73 * Math.sqrt(Math.abs(v) / bound);
+          rect(x + gap / 2, y + 2, dx - gap, h - 4, tone, Math.min(6, dx / 6));
+          c.globalAlpha = 1;
+          if (dx > 54)
+            text(
+              format(v),
+              cx(i),
+              y + h / 2,
+              v == null ? muted : ink,
+              dx > 75 ? 13 : 11,
+              620,
+              'center',
+              dx - 6,
+            );
+          else if (dx > 16)
+            text(
+              v === null ? '·' : v > 0 ? '+' : v < 0 ? '−' : '0',
+              cx(i),
+              y + h / 2,
+              ink,
+              11,
+              600,
+              'center',
+            );
+          if (!exporting && i === at) {
+            c.strokeStyle = colors[k];
+            c.lineWidth = 1.8;
+            c.strokeRect(x + gap / 2, y + 2, dx - gap, h - 4);
+          }
+        });
+      });
+    } else panel(values, y0, mainHeight, colors, chart.mode, bars);
+    if (chart.market) {
+      const sol = dates.map((d) => BASE.sol[d] ?? null),
+        fng = dates.map((d) => fg(d) ?? null);
+      [
+        [sol, 'SOL / USD', 'price', colors[0], price(current)],
+        [fng, 'Fear & Greed', 'fng', colors[2], fg(current) == null ? '—' : fg(current) + ' / 100'],
+      ].forEach(([s, label, kind, col, value], k) => {
+        const y = bottom + 86 * k;
+        text(label, 12, y + 21, ink, 12, 630);
+        text(value, R, y + 21, col, 12, 620, 'right');
+        panel([s], y + 36, 50, [col], kind);
+      });
+    }
+    const every = Math.max(1, Math.ceil(n / Math.max(2, Math.floor((R - L) / 71))));
+    for (let i = 0; i < n; i += every)
       text(
-        dm(period[i]) + (period[i] === cut ? '*' : ''),
-        Math.min(R - 21, Math.max(L + 16, cx(i))),
-        top + 420,
+        dm(dates[i]) + (dates[i] === cut ? '*' : ''),
+        Math.max(L + 9, Math.min(R - 16, cx(i))),
+        foot + 19,
         muted,
-        12,
-        500,
+        small ? 10 : 12,
+        520,
         'center',
-      ),
-    );
+        68,
+      );
     if (exporting) return;
-    $('scrub').value = cur;
-    $('readDate').textContent = dateTitle(day);
-    $('readValues').textContent = people
-      .map(
-        (x, j) =>
-          (people.length > 1 ? (j ? 'B · ' : 'A · ') : '') +
-          (x.ds[day].n
-            ? fraction(x.ds[day]) + ' ' + T('aciertos', 'wins') + ' · ' + format(series[j][cur])
-            : T('Sin cierres', 'No closes')),
-      )
-      .join('    /    ');
-    canvas.onpointermove = (e) => {
-      if (e.pointerType === 'mouse') move(e);
-    };
-    function move(e) {
+    canvas.setAttribute('aria-label', title + ' · ' + dateTitle(current));
+    $('scrub').value = at;
+    $('scrub').setAttribute('aria-valuetext', dateTitle(current));
+    $('readDate').textContent = dateTitle(current) + ' ↗';
+    $('readValues').innerHTML = people
+      .map((x, i) => `<span class="cp${i}"><b>${roles[i]}</b> ${format(values[i][at])}</span>`)
+      .join('');
+    function move(event) {
+      const box = canvas.getBoundingClientRect();
       const next = Math.max(
         0,
-        Math.min(n - 1, Math.floor((e.clientX - canvas.getBoundingClientRect().left - L) / dx)),
+        Math.min(n - 1, Math.floor((((event.clientX - box.left) * W) / box.width - L) / dx)),
       );
       if (next !== chart.at) {
         chart.at = next;
         drawPlot(canvas);
       }
     }
+    canvas.onpointermove = (e) => {
+      if (e.pointerType === 'mouse') move(e);
+    };
     canvas.onclick = (e) => {
       move(e);
       showPlotDate();
@@ -4375,7 +4874,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
                     '" data-day="' +
                     d +
                     '">' +
-                    (i ? 'B' : 'A') +
+                    roles[scene.people.indexOf(x)] +
                     ' · ' +
                     kName(x) +
                     '</button> <b class="' +
@@ -4410,7 +4909,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     drawPlot(c, true);
     dialog(
       '<h2>' +
-        T('Gráficas', 'Charts') +
+        T('Comparar', 'Compare') +
         '</h2><a class="saveimage" id="pnglink">' +
         T('Descargar PNG', 'Download PNG') +
         '</a><img id="previewpng" alt="Strategy Analysis by VTCRYPTO">',
@@ -4419,7 +4918,9 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     $('pnglink').download =
       'Strategy_Analysis_' +
       (demo ? 'DEMO' : 'PAPER') +
-      '_Charts_' +
+      '_Compare_' +
+      chart.mode +
+      '_' +
       period[0] +
       '_' +
       period.at(-1) +

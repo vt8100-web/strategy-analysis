@@ -2,7 +2,7 @@
 
 *An independent, open-source analytics tool for the HOTBOT community.*
 
-Review paper trades locally. Explore daily results, compare two strategies on shared days or tokens, inspect the calendar, sort rankings and see how individual losses affect the totals. English and Spanish, light and dark themes.
+Review paper trades locally. Explore daily results, compare up to four strategies on shared days or tokens, inspect the calendar, sort rankings and see how individual losses affect the totals. English and Spanish, light and dark themes.
 
 This free community project is developed independently by VTCRYPTO. It has no official affiliation with HOTBOT. The demo and sample files are fictional. No wallet, login, API key or live account is required. The dashboard cannot place trades.
 
@@ -21,6 +21,8 @@ git clone https://github.com/vt8100-web/strategy-analysis.git
 
 **Keep your history.** Use **Merge with my data** for later batches. Stable strategy and close IDs keep old records and let new or archived strategies appear automatically on import. Use **Backup JSON** before closing, reloading or replacing a tab. Manual imports live in that tab. Reopening a prepared HTML restores its embedded snapshot.
 
+**Take profit** groups strategies by exit style and target. Selecting **Ladder** and **TP 30%** requires both. Use optional JSON [tags](DATA_FORMAT.md#take-profit) only for verified styles and targets. A 2x target means a 100% gain. To limit the search to imported tags and plans, turn off **Include name suggestions** when it appears. A name alone cannot confirm historical settings.
+
 ## Preview
 
 **Back** returns one step at a time, including nested day and strategy details. **×** closes the whole dialog. In the calendar, **Filtered view** identifies a particular strategy or a group of winners. **Clear selection** removes that selection. Green cells for a group mean that more strategies gained than lost. Check **Net PnL** for the total amount.
@@ -33,11 +35,23 @@ Gold, silver and bronze follow positive net PnL in the filtered group. Ties shar
 
 In **Loss Impact**, click a heading to sort and click again to reverse the order. **Worst loss** shows the largest loss first, **Without loss** shows the highest hypothetical profit first, and **Wins** sorts by win rate. **Save image** keeps that order. **Ranking** has its own sort order.
 
-The screenshots below use fictional strategies and prices. Click a daily cell to inspect its closes. In **Charts**, select **Shared days** to compare only the dates on which both strategies recorded closes.
+The screenshots below use fictional strategies and prices. Click a daily cell to inspect its closes.
 
 | Daily results | Strategy comparison |
 | --- | --- |
-| [![Daily results on seven days of fictional data](docs/daily-results.jpg)](docs/daily-results.jpg) | [![Cumulative results on shared days](docs/comparison.jpg)](docs/comparison.jpg) |
+| [![Daily results on seven days of fictional data](docs/daily-results.jpg)](docs/daily-results.jpg) | [![Compare strategies on fictional data](docs/comparison.jpg)](docs/comparison.jpg) |
+
+## Compare
+
+1. Choose the period and open **Compare**. Pick **A** to get up to three suggestions, **B–D**. Add or change strategies manually, remove the others to review A alone, or use **Find similar** to restore suggestions.
+2. Check the dates. **Shared days** is the default when all selections have closes on at least one common date. **Full period** uses all closes in the range for each strategy. **Same tokens** keeps every close whose date in Chicago and full token address appear in all selected strategies. Missing addresses cannot match.
+3. Choose a view. **Cumulative PnL** tracks net gains and losses from zero. **Daily PnL** shows bars and **Heatmap** colors each date by net result. **Drawdown** shows how far cumulative PnL is below its highest daily closing value, starting at zero, in SOL or USD. **Win rate** and **Return (SOL)** show percentages.
+
+Awards highlight the highest positive net PnL, highest win rate, smallest maximum drawdown and longest green streak among the strategies shown. Check the number of shared dates and closes before drawing conclusions. A lead on a few dates may disappear over a longer period.
+
+### Loss Impact
+
+Search by token symbol or exact address and set a minimum worst loss and a minimum number of closes per strategy and day. The two totals compare the matching results with the same results after removing each day's worst close for each strategy. This is a hypothetical calculation. Changing units clears the loss threshold.
 
 ## Read the numbers
 
@@ -72,15 +86,35 @@ Abre **index.html** y pulsa **ES**. En **Importar datos**, copia las instruccion
 
 Para actualizar, usa **Combinar con mis datos** y descarga **Respaldo JSON** antes de cerrar la pestaña. Para abrir directamente tu historial, guarda el JSON completo en `private/portfolio.json`, ejecuta `python tools/prepare.py private/portfolio.json` y abre `private/index.html`. Ese HTML contiene tus datos privados.
 
+**Toma de ganancias** agrupa las estrategias por forma y objetivo de salida. Si eliges **Escalera** y **TP 30%**, solo verás estrategias que cumplan ambas condiciones. Reserva el campo opcional [tags](DATA_FORMAT.md#take-profit) para estilos y objetivos verificados. Un objetivo de 2x equivale a un 100% de ganancia. Cuando aparezca **Incluir sugerencias por nombre**, desmárcalo para usar solo los planes y las etiquetas importadas. El nombre por sí solo no confirma la configuración histórica.
+
 **USD fijo** usa el mismo precio de SOL para todos los días. **USD diario** usa el precio de cada fecha de cierre. El rendimiento porcentual se calcula siempre en SOL.
 
 El **PnL del período** abarca el rango elegido. El **PnL visible** corresponde a las fechas que estás viendo. En la tabla, **7D** cuenta siete días desde el final del rango y **Semana** agrupa de lunes a domingo. Las flechas recorren el período y **Solo estas fechas** ajusta todo el análisis al bloque visible. Si eliges una vista más amplia que un período de últimos días, el período se amplía. Los meses y rangos personalizados se respetan.
 
 **Volver** retrocede un paso y **×** cierra todo el detalle. En el calendario, **Vista filtrada** indica que estás viendo una estrategia o las ganadoras de una fecha. Usa **Quitar filtros** para salir de esa selección. El color de un grupo indica la mayoría de estrategias. Consulta **PnL neto** para saber cuánto ganó o perdió el grupo.
 
+### Comparar
+
+1. Elige el período y abre **Comparar**. Al elegir **A** verás hasta tres sugerencias **B–D**. Puedes añadirlas o cambiarlas a mano, quitarlas para revisar A sola o usar **Buscar similares** para recuperar las sugerencias.
+2. Si hay **Días comunes**, la comparación comienza con las fechas en que todas tuvieron cierres. **Todo el período** incluye los cierres de cada estrategia dentro del rango. **Mismas monedas** exige que todas coincidan en la fecha de cierre de Chicago y en la dirección completa del activo.
+3. Consulta el **PnL acumulado** desde cero, las barras de **PnL diario** o el **Mapa de calor** del resultado neto por fecha. **Caída** mide en SOL o USD la distancia al máximo del PnL acumulado al cierre de cada día, partiendo de cero. También puedes comparar el acierto y el rendimiento en SOL.
+
+Los premios destacan el mayor PnL positivo, el mejor porcentaje de aciertos, la menor caída máxima y la racha verde más larga entre las estrategias visibles. Revisa cuántas fechas y cierres sustentan la comparación. Evita extrapolar una ventaja de pocos días.
+
+### Impacto de pérdidas
+
+Busca un símbolo o una dirección completa y filtra por pérdida mínima y número de cierres por estrategia y día. Los dos totales comparan el resultado registrado con el hipotético al retirar el peor cierre de cada estrategia en cada fecha. Al cambiar la unidad se borra el importe mínimo.
+
 ## Contributing
 
 Fork the project, create a branch and test your changes with synthetic data. Open a pull request describing what changed and how you verified it. Use fictional examples and screenshots in issues and pull requests. Keep private exports, personal trading rules and generated dashboards out of Git.
+
+### Add your own exit style
+
+For a custom filter, add a label such as `"tags": ["Timed exit"]` to the relevant strategies in your private JSON. Import the file and look under **Take profit → Custom tags**. To recognize an alias across portfolios, extend `styles` in `src/data.js` and add a case to `tests/data.test.js`.
+
+Para añadir un filtro propio, escribe, por ejemplo, `"tags": ["Salida por tiempo"]` en las estrategias correspondientes de tu JSON privado. Al importarlo, encontrarás el filtro en **Toma de ganancias → Etiquetas personalizadas**. Para reconocer otro nombre automáticamente, amplía `styles` en `src/data.js` y añade un caso en `tests/data.test.js`.
 
 ## Development
 
