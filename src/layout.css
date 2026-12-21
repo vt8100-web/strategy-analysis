@@ -590,3 +590,122 @@
     display: none;
   }
 }
+
+/* Back stays available while reading a long calendar or trade list. */
+.pageHeading,
+.dialogNav,
+.goBack {
+  display: flex;
+  align-items: center;
+}
+.pageHeading {
+  min-width: 0;
+  gap: 15px;
+}
+.pageHeading > div {
+  min-width: 0;
+}
+.goBack {
+  flex: none;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 7px 12px;
+  min-height: 36px;
+}
+.goBack span {
+  font-size: 19px;
+  line-height: 1;
+}
+.goBack:disabled {
+  color: var(--muted);
+  opacity: 0.6;
+  cursor: default;
+}
+.goBack:enabled:hover {
+  border-color: var(--accent);
+  background: var(--active);
+}
+.titlebar {
+  position: sticky;
+  top: 0;
+  z-index: 12;
+  background: var(--page);
+  margin-block: 0;
+  padding-block: 15px;
+}
+.tabs {
+  flex-shrink: 0;
+  max-width: 100%;
+}
+#selectionNotice {
+  color: var(--gold);
+  background: var(--honey);
+  width: fit-content;
+  font-size: 13px;
+  font-weight: 600;
+  margin-top: 6px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+body:not(.expanded) #expandedBack {
+  display: none;
+}
+.dialogNav {
+  position: sticky;
+  top: 0;
+  z-index: 9;
+  justify-content: space-between;
+  padding: 10px 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.dialogNav .x {
+  position: static;
+  float: none;
+  margin: 0;
+}
+dialog #content {
+  padding-top: 16px;
+}
+.month,
+.cDay {
+  scroll-margin-block-start: 118px;
+}
+@media (max-width: 900px) {
+  .titlebar {
+    padding-block: 10px;
+  }
+  .pageHeading {
+    gap: 9px;
+  }
+  .goBack {
+    padding: 6px 9px;
+    gap: 4px;
+    font-size: 13px;
+  }
+  .month,
+  .cDay {
+    scroll-margin-block-start: 176px;
+  }
+  #meta {
+    white-space: normal;
+  }
+  .dialogNav {
+    padding: 8px 12px;
+  }
+}
+@media (max-height: 540px) {
+  .titlebar {
+    position: static;
+  }
+}

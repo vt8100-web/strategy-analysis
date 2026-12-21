@@ -7,6 +7,7 @@ function translateShell(root, en) {
     'An independent, open-source analytics tool for the HOTBOT community.':
       'Herramienta de análisis independiente y de código abierto para la comunidad de HOTBOT.',
     'Daily results': 'Resultados diarios',
+    Back: 'Volver',
     'Synthetic data': 'Datos ficticios',
     'Import data': 'Importar datos',
     'Closed trades': 'Cierres',

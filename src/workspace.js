@@ -129,7 +129,7 @@ Si tienes el proyecto clonado, sigue AGENTS.md y DATA_FORMAT.md. Respalda los da
           : 'No se pudieron cargar tus datos. Se muestra la demo. ' + spanishError(initialError);
         $('dashboard').prepend(alert);
       }
-      window.scrollTo(0, 0);
+      if (!restore) window.scrollTo(0, 0);
     }
 
     function open(dialog) {

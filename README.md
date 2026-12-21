@@ -23,6 +23,10 @@ git clone https://github.com/vt8100-web/strategy-analysis.git
 
 ## Preview
 
+**Back** returns one step at a time, including nested day and strategy details. **×** closes the whole dialog. In the calendar, **Filtered view** identifies a particular strategy or a group of winners. **Clear selection** removes that selection. Green cells for a group mean that more strategies gained than lost. Check **Net PnL** for the total amount.
+
+Navigation is local to the open dashboard. Changing language preserves it. Reloading the page or switching datasets starts a new history.
+
 The screenshots below use fictional strategies and prices. Click a daily cell to inspect its closes. In **Charts**, select **Shared days** to compare only the dates on which both strategies recorded closes.
 
 | Daily results | Strategy comparison |
@@ -60,6 +64,8 @@ Abre **index.html** y pulsa **ES**. En **Importar datos**, copia las instruccion
 Para actualizar, usa **Combinar con mis datos** y descarga **Respaldo JSON** antes de cerrar la pestaña. Para abrir directamente tu historial, guarda el JSON completo en `private/portfolio.json`, ejecuta `python tools/prepare.py private/portfolio.json` y abre `private/index.html`. Ese HTML contiene tus datos privados.
 
 **USD fijo** usa el mismo precio de SOL para todos los días. **USD diario** usa el precio de cada fecha de cierre. El rendimiento porcentual se calcula siempre en SOL.
+
+**Volver** retrocede un paso y **×** cierra todo el detalle. En el calendario, **Vista filtrada** indica que estás viendo una estrategia o las ganadoras de una fecha. Usa **Quitar filtros** para salir de esa selección. El color de un grupo indica la mayoría de estrategias. Consulta **PnL neto** para saber cuánto ganó o perdió el grupo.
 
 ## Contributing
 

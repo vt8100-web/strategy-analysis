@@ -38,14 +38,28 @@ function createRegistry(data, { dialog, show, identifier, fmt, esc, T }) {
     const group = e.target.closest('button')?.dataset.category;
     if (group) open(group);
   };
-  function open(category) {
-    dialog(`<div class="kicker">${T('Registro completo', 'Full snapshot')} · ${fmt(current)}${T(' actuales ·', ' current ·')} ${fmt(records.length - current)}${T(' archivadas', ' archived')}</div>
+  function open(category, saved = {}) {
+    let page = saved.page || 0;
+    const snapshot = () => [
+      'registry',
+      category,
+      {
+        page,
+        search: $('regSearch').value,
+        scope: $('regScope').value,
+      },
+    ];
+    dialog(
+      `<div class="kicker">${T('Registro completo', 'Full snapshot')} · ${fmt(current)}${T(' actuales ·', ' current ·')} ${fmt(records.length - current)}${T(' archivadas', ' archived')}</div>
       <h2>${T('Registro de estrategias', 'Strategy registry')}</h2><p>${T('Solo participan en el rendimiento las estrategias con cierres en el período. Si faltan cierres no se calcula el PnL ni el rendimiento.', 'Only strategies with recorded closes in the selected period contribute to performance. Missing history has no PnL or return.')}</p>
       <div class="coverage registryTabs"><button class="coverageStat" data-category="all">${T('Todas ', 'All ')}${fmt(records.length)}</button>${summary}</div>
       <div class="registrySearch"><input type="search" id="regSearch" aria-label="${T('Buscar por nombre o ID', 'Find by name or ID')}" placeholder="${T('Buscar por nombre o ID', 'Find by name or ID')}"><select id="regScope" aria-label="${T('Estado en el registro', 'Registry status')}"><option value="all">${T('Todos los estados', 'All statuses')}</option><option value="current">${T('Actuales', 'Current')}</option><option value="archived">${T('Archivadas', 'Archived')}</option></select></div>
       <div class="regPager"><span id="regCount"></span><button id="regPrev">${T('Anterior', 'Previous')}</button><button id="regNext">${T('Siguiente', 'Next')}</button></div>
-      <div id="regList" class="regList"></div>`);
-    let page = 0;
+      <div id="regList" class="regList"></div>`,
+      snapshot,
+    );
+    $('regSearch').value = saved.search || '';
+    $('regScope').value = saved.scope || 'all';
     const perPage = 40;
     const tabs = document.querySelector('.registryTabs');
     const refresh = () => {

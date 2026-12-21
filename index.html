@@ -25,7 +25,13 @@
 <button id="lang" title="Español">ES</button><button id="sourceBtn" aria-label="Import data" title="Import data"><svg viewBox="0 0 24 24"><path d="M4 15v4h16v-4M12 16V4M7 9l5-5 5 5"/></svg><span>Import data</span></button><button id="theme" aria-label="Dark mode"><svg><use href="#moon"/></svg><span>Dark mode</span></button><button id="guide" aria-label="Reading your results"><svg><use href="#info"/></svg><span>Guide</span></button>
 </div></header>
 <main class="wrap">
-<div class="titlebar"><div><h1>Daily results <small class="demoNote">Synthetic data</small></h1><div id="meta"></div></div>
+<div class="titlebar">
+  <div class="pageHeading">
+    <button type="button" class="goBack" id="backBtn" disabled><span aria-hidden="true">←</span> Back</button>
+    <div><h1>Daily results <small class="demoNote">Synthetic data</small></h1><div id="meta"></div>
+      <div id="selectionNotice" role="status" hidden></div>
+    </div>
+  </div>
 <div class="tabs" id="tabs"><button data-view="matrix"><svg><use href="#grid"/></svg>Table</button><button data-view="charts"><svg><use href="#line"/></svg>Charts</button><button data-view="calendar"><svg><use href="#cal"/></svg>Calendar</button><button data-view="ranking"><svg><use href="#rank"/></svg>Ranking</button><button data-view="changes"><svg><use href="#impact"/></svg>Loss Impact</button></div></div>
 <div class="filters">
 <div class="search"><svg><use href="#search"/></svg><input type="search" placeholder="Search strategies" id="searchbox" aria-label="Search by strategy"></div>
@@ -44,7 +50,13 @@
 <div id="note"></div><div id="result"></div></section>
 <footer><div id="foot"></div><div>Strategy Analysis by VTCRYPTO · PAPER · Texas time · Synthetic data</div></footer>
 </main>
-<dialog id="detail"><button class="x" aria-label="Close" id="close">×</button><div id="content"></div></dialog>
+<dialog id="detail">
+  <div class="dialogNav">
+    <button type="button" class="goBack" id="dialogBack"><span aria-hidden="true">←</span> Back</button>
+    <button class="x" aria-label="Close" id="close">×</button>
+  </div>
+  <div id="content"></div>
+</dialog>
 </div>
 <noscript>Enable JavaScript to open this offline dashboard.</noscript>
 <!-- LOCAL_DATA -->

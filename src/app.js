@@ -101,6 +101,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       start: lastDays(9),
       end: cut,
       sort: 'id',
+      matrixOrder: 'id',
       metric: 'p',
       ex: false,
       scope: 'all',
@@ -178,18 +179,145 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     $('theme').setAttribute('aria-label', txt);
     $('theme').title = txt;
   }
+  // Only a language change carries the in-memory trail to the next instance.
+  // Snapshots store navigation options and identifiers, never lists of trades.
+  const trail = workspace.restore?.trail || [];
+  let registry,
+    zoom,
+    activeDialog = null,
+    parents = [];
+  const scrollAreas = (root) => [root, ...root.querySelectorAll('.scroll, .rankTable, .regList, .tabs')];
+  const positions = (root) => scrollAreas(root).map((el) => [el.scrollLeft, el.scrollTop]);
+  function restorePositions(root, saved) {
+    scrollAreas(root).forEach((el, i) => {
+      if (saved[i]) [el.scrollLeft, el.scrollTop] = saved[i];
+    });
+  }
+  function modalSnapshot() {
+    if (!$('detail').open || !activeDialog) return null;
+    return {
+      route: typeof activeDialog === 'function' ? activeDialog() : activeDialog,
+      scroll: positions($('detail')),
+      expanded: [...$('content').querySelectorAll('details')].map((node) => node.open),
+    };
+  }
+  function reopen(entry) {
+    const [key, ...args] = entry.route;
+    activeDialog = null;
+    const open = {
+      day: dayDetail,
+      row: rowDetail,
+      rescue: rescueDetails,
+      plot: showPlotDate,
+      registry: registry.open,
+      guide,
+      days: dayPanel,
+    };
+    open[key](...args);
+    $('content')
+      .querySelectorAll('details')
+      .forEach((node, i) => (node.open = !!entry.expanded[i]));
+    restorePositions($('detail'), entry.scroll);
+  }
+  function snapshot() {
+    return {
+      state: JSON.parse(JSON.stringify(state)),
+      chart: { ...chart },
+      p: $('period').value,
+      search: $('searchbox').value,
+      advanced: $('advanced').getAttribute('aria-expanded'),
+      expanded: document.body.classList.contains('expanded'),
+      scroll: positions(document.querySelector('main')),
+      x: window.scrollX,
+      y: window.scrollY,
+    };
+  }
+  function remember(includeDialog = true) {
+    const entry = snapshot();
+    if (includeDialog && $('detail').open) {
+      entry.modal = modalSnapshot();
+      entry.parents = parents.slice();
+    }
+    trail.push(entry);
+  }
+  function restoreView(entry) {
+    Object.assign(state, entry.state);
+    Object.assign(chart, entry.chart);
+    $('searchbox').value = entry.search;
+    $('period').value = entry.p;
+    $('range').style.display = entry.p === 'custom' ? 'flex' : 'none';
+    $('advanced').setAttribute('aria-expanded', entry.advanced);
+    zoom(entry.expanded);
+    render();
+    restorePositions(document.querySelector('main'), entry.scroll);
+    window.scrollTo(entry.x, entry.y);
+    if (entry.modal) {
+      reopen(entry.modal);
+      parents = entry.parents;
+    }
+  }
+  function goBack() {
+    if ($('detail').open) {
+      const prior = parents.pop();
+      if (prior) reopen(prior);
+      else $('detail').close();
+      return;
+    }
+    if (trail.length) restoreView(trail.pop());
+  }
+  function updateNavigation() {
+    const previous = trail.at(-1);
+    for (const button of [$('backBtn'), $('expandedBack')]) {
+      button.disabled = !previous;
+      const tab = previous && document.querySelector('[data-view="' + previous.state.view + '"]');
+      button.title = !previous
+        ? T('Estás en la primera vista', 'You are on the first view')
+        : previous.modal
+          ? T('Volver al detalle anterior', 'Back to previous detail')
+          : T('Volver a ', 'Back to ') + tab.textContent.trim();
+    }
+    const note = $('selectionNotice');
+    const filtered = state.view === 'calendar' && !!(state.wonOn || state.calId);
+    note.hidden = !filtered;
+    note.textContent = filtered
+      ? [
+          T('Vista filtrada', 'Filtered view'),
+          state.wonOn && T('Ganadoras del ', 'Winners on ') + dm(state.wonOn),
+          state.calId
+            ? catalog.find((r) => r.id === state.calId)?.name
+            : T('Solo este grupo', 'This group only'),
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : '';
+  }
   function setup() {
     $('lang').textContent = en ? 'ES' : 'EN';
     $('lang').title = en ? 'Español' : 'English';
     $('lang').onclick = () =>
       workspace.switchLanguage({
-        state,
-        chart,
-        p: $('period').value,
-        advanced: $('advanced').getAttribute('aria-expanded'),
+        ...snapshot(),
+        trail,
         night: document.documentElement.classList.contains('night'),
       });
-    createRegistry(catalog, { dialog, show: (id) => showCalendar(id, true), identifier, fmt, esc, T });
+    registry = createRegistry(catalog, {
+      dialog,
+      show: (id) => showCalendar(id, true),
+      identifier,
+      fmt,
+      esc,
+      T,
+    });
+    const expandedBack = $('backBtn').cloneNode(true);
+    expandedBack.id = 'expandedBack';
+    $('expandBtn').before(expandedBack);
+    expandedBack.onclick = $('backBtn').onclick = $('dialogBack').onclick = goBack;
+    listen(document, 'keydown', (event) => {
+      if (event.altKey && event.key === 'ArrowLeft' && !event.repeat && (trail.length || $('detail').open)) {
+        event.preventDefault();
+        goBack();
+      }
+    });
 
     const bar = document.createElement('div');
     bar.id = 'tableFilters';
@@ -239,7 +367,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       theme = localStorage.getItem('sa-review-theme');
     } catch {}
     setTheme(theme !== 'day');
-    function zoom(on) {
+    zoom = function (on) {
       document.body.classList.toggle('expanded', on);
       const b = $('expandBtn'),
         label = on ? T('Volver a la vista normal', 'Exit expanded view') : T('Ampliar cuadro', 'Expand view');
@@ -247,7 +375,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       b.setAttribute('aria-label', label);
       b.setAttribute('aria-pressed', String(on));
       b.innerHTML = '<svg><use href="#' + (on ? 'reduce' : 'expand') + '"/></svg>';
-    }
+    };
     $('expandBtn').onclick = () => zoom(!document.body.classList.contains('expanded'));
     listen(document, 'keydown', (e) => {
       if (e.key === 'Escape' && !$('detail').open && document.body.classList.contains('expanded'))
@@ -369,6 +497,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       render();
     };
     $('reset').onclick = () => {
+      remember();
       state.calId = 0;
       state.wonOn = '';
       state.rank = resetRank();
@@ -442,6 +571,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
         return;
       }
       if (q.clearcal) {
+        remember();
         state.calId = 0;
         state.wonOn = '';
         state.find = '';
@@ -450,11 +580,12 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
         return;
       }
       if (q.calendar) {
-        zoom(false);
         showCalendar(+q.calendar, !!q.full);
         return;
       }
       if (q.compareday && state.view === 'calendar') {
+        remember();
+        $('detail').close();
         state.calId = 0;
         state.wonOn = '';
         state.find = '';
@@ -472,6 +603,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
         return;
       }
       if (q.pickwinners) {
+        remember();
         zoom(false);
         $('detail').close();
         state.view = 'calendar';
@@ -483,6 +615,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
         return;
       }
       if (q.windowdates) {
+        remember();
         $('period').value = 'custom';
         $('range').style.display = 'flex';
         state.start = displayed[0];
@@ -509,6 +642,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       }
       if (q.view) {
         if (q.view === state.view) return;
+        remember();
         if (q.view === 'charts' && (rows.length === 1 || state.find)) {
           Object.assign(chart, { id: rows[0]?.r.id || null, vs: 0, at: -1, auto: true, basis: 'days' });
           state.find = '';
@@ -526,6 +660,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
         render();
       }
       if (q.chart) {
+        remember();
         if (document.body.classList.contains('expanded')) zoom(false);
         $('detail').close();
         Object.assign(chart, { id: +q.chart, vs: 0, at: -1, auto: true, basis: 'days' });
@@ -540,6 +675,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
         render();
       }
       if (q.step) {
+        remember();
         state.page += Number(q.step);
         render();
       }
@@ -550,12 +686,12 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       }
       if (q.row) rowDetail(Number(q.row), q.day);
       if (q.focus) {
-        zoom(false);
         const r = data.find((r) => identifier(r) === q.focus);
         if (r) showCalendar(r.id);
         return;
       }
       if (q.only) {
+        remember();
         state.rank = resetRank();
         zoom(false);
         state.ex = false;
@@ -572,15 +708,9 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
 
     const restore = workspace.restore;
     if (restore) {
-      Object.assign(state, restore.state);
-      Object.assign(chart, restore.chart);
-      $('searchbox').value = state.find;
-      $('period').value = restore.p;
-      $('range').style.display = restore.p === 'custom' ? 'flex' : 'none';
-      $('advanced').setAttribute('aria-expanded', restore.advanced);
       setTheme(restore.night);
-    }
-    render();
+      restoreView(restore);
+    } else render();
   }
   function setPeriod(p) {
     chart.at = -1;
@@ -816,6 +946,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       let box = document.querySelector('.scroll.matrix');
       if (box && innerWidth < 800) box.scrollLeft = 0;
     }
+    updateNavigation();
   }
   function dayCard(d) {
     const x = byDay[d],
@@ -1230,11 +1361,13 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     if ($('calSelect')) {
       $('calSelect').value = state.calId;
       $('calSelect').onchange = (e) => {
+        remember();
         state.calId = +e.target.value;
         render();
       };
       $('wonOn').value = d;
       $('wonOn').onchange = (e) => {
+        remember();
         state.wonOn = e.target.value;
         state.calId = 0;
         render();
@@ -1244,6 +1377,8 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
   function showCalendar(id, full = false) {
     const r = data.find((x) => x.id === +id);
     if (!r) return;
+    remember();
+    zoom(false);
     if ($('detail').open) $('detail').close();
     if (state.view !== 'calendar') state.wonOn = '';
     state.view = 'calendar';
@@ -1724,13 +1859,16 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     const x = rows.find((z) => z.r.id === id);
     if (!x) return;
     const cases = flips().filter((item) => item.r.id === id);
-    dialog(`<div class="kicker">${T('SIMULACIÓN', 'WHAT IF')} · ${kName(x)}</div><h2>${rescueTitle()} · ${cases.length}</h2>
+    dialog(
+      `<div class="kicker">${T('SIMULACIÓN', 'WHAT IF')} · ${kName(x)}</div><h2>${rescueTitle()} · ${cases.length}</h2>
  <p>${rescueHint()} ${T('El resultado registrado no cambia. Un empate no cuenta.', 'Recorded PnL stays unchanged. A break-even result does not count.')}</p>${
    cases.length
      ? `<div class="scroll"><table class="rescue"><thead><tr><th>${T('Fecha', 'Date')}</th><th>${T('Moneda', 'Token')}</th><th>${T('PnL real', 'Actual PnL')}</th><th>${T('Peor cierre', 'Worst loss')}</th><th>${T('Sin ese cierre', 'Without loss')}</th></tr></thead><tbody>${cases.map(({ d, t, token }) => `<tr><td><button class="plainbtn" data-row="${id}" data-day="${d}">${dateTitle(d)}</button></td><td class="token">${esc(token[3] || token[2] + ' CT')}</td><td class="down">${amount(t.p)}</td><td class="down">${amount(t.low)}</td><td class="good">${amount(t.wo)}</td></tr>`).join('')}</tbody></table></div>
  <p>${T('Pulsa una fecha para ver los cierres.', 'Select a date to see its trades.')} · ${state.unit === 'day' ? T('USD diario', 'Daily USD') : state.unit === 'USD' ? T('USD fijo', 'Fixed USD') : 'SOL'}</p>`
      : T('<p>Sin casos en este período.</p>', '<p>No qualifying days in this period.</p>')
- }`);
+ }`,
+      ['rescue', id],
+    );
   }
   const tableKeys = { name: ['az', 'za'], p: ['loss', 'p'], w: ['wlow', 'w'], r: ['rlow', 'r'] };
   function tableHead() {
@@ -1958,6 +2096,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
         '<div id="dayPreview" aria-live="polite"></div><div class="rActions"><button class="plainbtn" id="dayReset">' +
         T('Quitar filtros de días', 'Clear day filters') +
         '</button><button class="save" id="dayApply"></button></div></section>',
+      ['days', draft],
     );
     function refresh() {
       const active = dayOrder.filter((k) => draft[k]);
@@ -2164,7 +2303,13 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       '</tbody></table></div>'
     );
   }
-  function dialog(html) {
+  function dialog(html, route = null) {
+    if (!$('detail').open) parents = [];
+    const previous = modalSnapshot();
+    const sameDay = previous?.route[0] === 'day' && route?.[0] === 'day' && previous.route[1] === route[1];
+    if (!previous && route?.[0] === 'days' && parents.at(-1)?.route[0] === 'days') parents.pop();
+    if (previous && !sameDay) parents.push(previous);
+    activeDialog = route;
     $('content').innerHTML = html;
     if (!$('detail').open) $('detail').showModal();
     $('detail').scrollTop = 0;
@@ -2288,6 +2433,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
             T('Ver solo este día', 'View this day') +
             '</button>'
           : '<p>' + T('Sin cierres para esta selección.', 'No closes for this selection.') + '</p>'),
+      ['day', d, side],
     );
   }
   // Strategy details use the synthetic plans and observations in the first script.
@@ -2730,6 +2876,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
             marketInfo(d) +
             '</details>'
           : ''),
+      ['row', n, d],
     );
   }
 
@@ -2777,6 +2924,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
   <h3>Calendar &amp; Ranking</h3><p>Choose a day to follow its winners. Streaks count consecutive calendar days. A flat day or a day without trades ends a streak. Table and Ranking share day filters.</p>
   <h3>Loss Impact</h3><p>This retrospective view removes the single worst losing close per strategy per day. Original totals and filters stay unchanged.</p>
   <button id="learnImport" class="plainbtn">Import data</button>`,
+      ['guide'],
     );
     $('learnImport').onclick = () => workspace.open(dialog);
   }
@@ -3097,13 +3245,22 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
               : T('USD fijo a ', 'Fixed USD at ') + fmtRate()) +
           T('   /   * Día parcial   /   H = histórica', '   /   * Partial day   /   H = archived'),
         24,
-          H - 35,
+        H - 35,
         15,
         dark ? '#c4c4ca' : '#38586c',
         'left',
         W - 200,
       );
-        tx(document.querySelector('.tagline').textContent, 24, H - 14, 13, dark ? '#b5b7c0' : '#38586c', 'left', W - 160, 400);
+      tx(
+        document.querySelector('.tagline').textContent,
+        24,
+        H - 14,
+        13,
+        dark ? '#b5b7c0' : '#38586c',
+        'left',
+        W - 160,
+        400,
+      );
       tx(
         p + 1 + ' / ' + Math.ceil(lines.length / limit),
         W - 25,
@@ -3507,12 +3664,14 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       return true;
     }
     if (q.widen) {
+      remember(false);
       $('detail').close();
       setPeriod('all');
       openChooser(q.widen);
       return true;
     }
     if (q.solo || q.peer || q.selectid || q.basis) {
+      if (!q.basis) remember(false);
       if (q.selectid) $('detail').close();
       if (q.solo) Object.assign(chart, { vs: 0, auto: false, basis: 'full' });
       else if (q.basis) chart.basis = q.basis;
@@ -3901,6 +4060,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
                 )
                 .join('')
             : '<p>' + T('Sin cierres en esta selección', 'No closes in this selection') + '</p>'),
+        ['plot'],
       );
   }
   function attachPlot() {
