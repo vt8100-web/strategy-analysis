@@ -87,6 +87,8 @@ function spanishGuide() {
     <p>El balance de días verdes refleja cuántas estrategias ganaron frente a las que perdieron. El PnL neto suma los importes. Puede haber mayoría verde y pérdida neta.</p>
     <p>El acierto es la proporción de cierres positivos. El rendimiento divide el PnL neto entre el costo en SOL. Pulsa el signo de interrogación para comparar las conversiones.</p>
     <h3>Tabla y gráficas</h3>
+    <p>El PnL del período incluye todos los cierres que cumplen los filtros. El PnL visible cubre solo las fechas que ves. Las columnas fijas, el acierto, el rendimiento y la cantidad de cierres corresponden al período completo. Pulsa «Solo estas fechas» para limitar el análisis al bloque visible.</p>
+    <p>3D, 5D, 7D y 10D cuentan hacia atrás desde el final del período. Semana agrupa de lunes a domingo. El primer o último bloque puede ser más corto. Usa las flechas para cambiar de bloque.</p>
     <p>Pulsa un nombre para ver su historial y una celda para consultar los cierres. H indica una estrategia archivada. El número de fila es visual. El registro muestra el identificador de origen.</p>
     <p>Compara estrategias por días comunes, contratos y fechas coincidentes o período completo. Las monedas sin dirección quedan fuera de la comparación por contrato.</p>
     <h3>Calendario y ranking</h3><p>Las rachas se interrumpen con un día en cero, una pérdida o un día sin cierres. Tabla y ranking comparten filtros de días.</p>

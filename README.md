@@ -35,6 +35,9 @@ The screenshots below use fictional strategies and prices. Click a daily cell to
 
 ## Read the numbers
 
+- **Period PnL** covers all matching closes in the chosen date range. **Visible PnL** covers the days currently shown in the table. The other summary metrics and fixed columns use the full range. Choose **Use these dates** to recalculate everything for just the visible days.
+- **3D / 5D / 7D / 10D** show consecutive groups ending at the end of the range. **Week** follows Monday through Sunday. Partial weeks stay within the selected range. The arrows move between groups. A larger view can extend a shorter rolling preset. Explicit dates and months stay fixed. The browser remembers your preferred view when local storage is available.
+
 - SOL shows net realized results. Return is total net SOL divided by the allocated cost in SOL.
 - Fixed USD values every day at one reference price. Daily USD uses each close day's supplied price. For +1 SOL on Monday and −1 SOL on Tuesday, a fixed rate gives $0. Daily rates of $100 and $120 give −$20. These are display conversions. Neither mode changes the SOL return.
 - The registry includes strategies with recovered closes, traded strategies with unavailable closes, those confirmed never traded, and unknown activity if needed. Only recorded closes contribute to performance. A dash means no observations. A real break-even close counts.
@@ -64,6 +67,8 @@ Abre **index.html** y pulsa **ES**. En **Importar datos**, copia las instruccion
 Para actualizar, usa **Combinar con mis datos** y descarga **Respaldo JSON** antes de cerrar la pestaña. Para abrir directamente tu historial, guarda el JSON completo en `private/portfolio.json`, ejecuta `python tools/prepare.py private/portfolio.json` y abre `private/index.html`. Ese HTML contiene tus datos privados.
 
 **USD fijo** usa el mismo precio de SOL para todos los días. **USD diario** usa el precio de cada fecha de cierre. El rendimiento porcentual se calcula siempre en SOL.
+
+El **PnL del período** abarca el rango elegido. El **PnL visible** corresponde a las fechas que estás viendo. En la tabla, **7D** cuenta siete días desde el final del rango y **Semana** agrupa de lunes a domingo. Las flechas recorren el período y **Solo estas fechas** ajusta todo el análisis al bloque visible. Si eliges una vista más amplia que un período de últimos días, el período se amplía. Los meses y rangos personalizados se respetan.
 
 **Volver** retrocede un paso y **×** cierra todo el detalle. En el calendario, **Vista filtrada** indica que estás viendo una estrategia o las ganadoras de una fecha. Usa **Quitar filtros** para salir de esa selección. El color de un grupo indica la mayoría de estrategias. Consulta **PnL neto** para saber cuánto ganó o perdió el grupo.
 

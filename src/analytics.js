@@ -99,6 +99,33 @@ function createAnalytics(BASE, state, add) {
     totals.ret = totals.c ? (100 * totals.native) / totals.c : null;
     return totals;
   }
-  return { score, calc, streaks, aggregate };
+  // The source dates already represent Chicago calendar days. Use UTC only
+  // to read the weekday without a browser time zone or DST shifting a date.
+  function datePages(days, mode) {
+    const size = mode === 'week' ? 7 : Number(mode);
+    if (![3, 5, 7, 10].includes(size)) throw new RangeError('Unknown table window');
+    const pages = [];
+    for (let end = days.length; end > 0; ) {
+      const length =
+        mode === 'week' && !pages.length ? new Date(days[end - 1] + 'T12:00:00Z').getUTCDay() || 7 : size;
+      const start = Math.max(0, end - length);
+      pages.push(days.slice(start, end));
+      end = start;
+    }
+    return pages;
+  }
+
+  function windowTotal(dates, byDay) {
+    let pnl = 0,
+      count = 0;
+    for (const day of dates) {
+      const daily = byDay[day];
+      if (!daily?.count) continue;
+      pnl += daily.pnl;
+      count += daily.count;
+    }
+    return { count, pnl: count ? +pnl.toFixed(11) : null };
+  }
+  return { score, calc, streaks, aggregate, datePages, windowTotal };
 }
 if (typeof module !== 'undefined') module.exports = createAnalytics;

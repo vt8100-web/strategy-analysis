@@ -94,11 +94,29 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     : T('MIS DATOS · PAPER', 'MY DATA · PAPER');
   const fmtRate = () => (priced ? BASE.rate.toFixed(4) : '—');
   const compact = window.matchMedia('(max-width:580px)');
+  const presets = { three: 3, five: 5, seven: 7, ten: 10 };
+  const windowModes = [...Object.values(presets).map(String), 'week'];
+  const windowKey = 'sa-table-window';
+  function preferredWindow() {
+    try {
+      const saved = localStorage.getItem(windowKey);
+      if (windowModes.includes(saved)) return saved;
+    } catch {}
+    return '7';
+  }
+  function saveWindow() {
+    try {
+      localStorage.setItem(windowKey, state.windowMode);
+    } catch {}
+  }
+  const initialWindow = preferredWindow();
+  const initialPeriod = initialWindow === '10' ? 'ten' : 'seven';
 
   let state = {
       view: 'matrix',
       unit: initialUnit,
-      start: lastDays(9),
+      start: lastDays(presets[initialPeriod]),
+      windowMode: initialWindow,
       end: cut,
       sort: 'id',
       matrixOrder: 'id',
@@ -109,12 +127,14 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       page: 0,
     },
     period,
+    pages,
+    visibleTotal,
     displayed,
     rows,
     visible,
     byDay,
     baseRows;
-  const { score, calc, streaks, aggregate } = createAnalytics(BASE, state, add);
+  const { score, calc, streaks, aggregate, datePages, windowTotal } = createAnalytics(BASE, state, add);
   const unitName = () => (state.unit === 'SOL' ? 'SOL' : 'USD'),
     price = (d) => (BASE.sol[d] ? '$' + BASE.sol[d].toFixed(2) : '—'),
     solLine = (d) => 'SOL ' + price(d);
@@ -242,6 +262,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
   }
   function restoreView(entry) {
     Object.assign(state, entry.state);
+    saveWindow();
     Object.assign(chart, entry.chart);
     $('searchbox').value = entry.search;
     $('period').value = entry.p;
@@ -419,14 +440,19 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     };
 
     $('period').innerHTML =
-      T(
-        '<option value="last">Últimos 9 días</option><option value="seven">Últimos 7 días</option><option value="all">Todo el historial</option>',
-        '<option value="last">Last 9 days</option><option value="seven">Last 7 days</option><option value="all">All history</option>',
-      ) +
+      Object.entries(presets)
+        .map(
+          ([key, n]) =>
+            '<option value="' + key + '">' + T('Últimos ' + n + ' días', 'Last ' + n + ' days') + '</option>',
+        )
+        .join('') +
+      '<option value="all">' +
+      T('Todo el historial', 'All history') +
+      '</option>' +
       months.map((m) => '<option value="' + m + '">' + moName(m) + '</option>').join('') +
       T('<option value="custom">Elegir fechas</option>', '<option value="custom">Custom dates</option>');
     $('period').add(new Option(T('Hoy', 'Today') + ' · ' + dm(cut), 'today'), 0);
-    $('period').value = 'last';
+    $('period').value = initialPeriod;
     for (const [k, label] of [
       ['az', T('Estrategia A–Z', 'Strategy A–Z')],
       ['za', T('Estrategia Z–A', 'Strategy Z–A')],
@@ -511,7 +537,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       state.metric = 'p';
       state.sort = 'id';
       Object.assign(chart, { id: null, vs: 0, mode: 'daily', at: -1, basis: 'days', auto: true });
-      setPeriod('last');
+      setPeriod(state.windowMode === '10' ? 'ten' : 'seven');
     };
     $('close').onclick = () => $('detail').close();
     $('detail').onclick = (e) => {
@@ -612,6 +638,24 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
         state.ex = false;
         render();
         window.scrollTo(0, 0);
+        return;
+      }
+      if (q.window && windowModes.includes(q.window)) {
+        const current = presets[$('period').value];
+        const width = q.window === 'week' ? 7 : Number(q.window);
+        const wider = current && current < width;
+        if (q.window === state.windowMode && !wider) return;
+        remember();
+        state.windowMode = q.window;
+        state.page = 0;
+        saveWindow();
+        // A wider rolling window can expand a short preset. Keep explicit
+        // months and custom ranges fixed, even at partial week boundaries.
+        if (wider) setPeriod(Object.keys(presets).find((k) => presets[k] === width));
+        else render();
+        $('where')
+          .querySelector('[data-window="' + q.window + '"]')
+          ?.focus({ preventScroll: true });
         return;
       }
       if (q.windowdates) {
@@ -720,7 +764,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     state.end = cut;
     state.start = first;
     if (p === 'today') state.start = cut;
-    else if (p === 'last' || p === 'seven') state.start = lastDays(p === 'last' ? 9 : 7);
+    else if (presets[p]) state.start = lastDays(presets[p]);
     else if (p !== 'all') {
       let m = all.filter((d) => month(d) === p);
       state.start = m[0];
@@ -740,10 +784,11 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       $('searchbox').value = '';
     }
     period = arr(state.start, state.end);
-    const last = Math.max(0, period.length - 9 * state.page),
-      from = Math.max(0, last - 9);
     const runs = runMode();
-    displayed = isM && !runs ? period.slice(from, last) : period;
+    const paginated = isM && !runs;
+    pages = paginated ? datePages(period, state.windowMode) : [period];
+    if (paginated) state.page = Math.max(0, Math.min(state.page, pages.length - 1));
+    displayed = paginated ? pages[state.page] : period;
     baseRows = data
       .filter(
         (r) =>
@@ -759,6 +804,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       baseRows = baseRows.filter((x) => rankKeys.every((k) => rankPass(x, k)));
     }
     byDay = Object.fromEntries(period.map((d) => [d, listFor(d)]));
+    visibleTotal = windowTotal(displayed, byDay);
     rows = rank
       ? sortRank(baseRows)
       : baseRows.slice().sort(isM ? tableCompare : (a, b) => stSort(b) - stSort(a) || a.r.id - b.r.id);
@@ -799,9 +845,14 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       txt +
       '</button>';
     $('where').innerHTML = isM
-      ? (period.length > 9 ? step(1, !from, '‹', T('Fechas anteriores', 'Previous dates')) : '') +
+      ? '<span class="datePager">' +
+        step(1, state.page >= pages.length - 1, '‹', T('Fechas anteriores', 'Previous dates')) +
+        '<span aria-live="polite">' +
         dlabel(displayed[0], displayed.at(-1)) +
-        (period.length > 9 ? step(-1, state.page === 0, '›', T('Fechas siguientes', 'Next dates')) : '')
+        '</span>' +
+        step(-1, state.page === 0, '›', T('Fechas siguientes', 'Next dates')) +
+        '</span>' +
+        windowSelector()
       : isCal
         ? rows.length === 1
           ? identifier(rows[0].r) + ' · ' + name(rows[0].r)
@@ -810,7 +861,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
           ? T('De rojo a verde al excluir un cierre', 'From loss to profit without the worst trade')
           : T('Resultados del período', 'Period results');
     if (runs) $('where').innerHTML = runTitle();
-    else if (isM && period.length > 9)
+    else if (isM && pages.length > 1)
       $('where').innerHTML +=
         '<button class="useDates" data-windowdates="1" title="' +
         T('Limitar el análisis a las fechas visibles', 'Limit results and filters to these dates') +
@@ -829,10 +880,10 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
               '<span>Color por PnL</span><span>F&amp;G · Miedo y codicia</span><span>* Día parcial</span><span>Selecciona una celda para ver los cierres</span>',
               '<span>Daily cells use PnL color</span><span>F&amp;G · Fear & Greed</span><span>* Partial day</span><span>Select a cell to see trades</span>',
             )) +
-        (period.length > 9
+        (pages.length > 1
           ? T(
-              ' <span>Filtros y totales de todo el período · ',
-              ' <span>Filters and totals use the full period · ',
+              ' <span>Filtros y columnas fijas del período completo · ',
+              ' <span>Filters and fixed columns use the full period · ',
             ) +
             visible.length +
             T(' filas activas en este tramo.</span>', ' rows in view.</span>')
@@ -948,6 +999,32 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     }
     updateNavigation();
   }
+  function windowSelector() {
+    const label = T('Días visibles', 'Days in view');
+    const options = windowModes
+      .map((mode) => {
+        const weekly = mode === 'week';
+        const title = weekly
+          ? T('Semana de lunes a domingo', 'Week from Monday to Sunday')
+          : T('Bloques de ' + mode + ' días', mode + '-day blocks');
+        const selected = state.windowMode === mode;
+        return (
+          '<button type="button" data-window="' +
+          mode +
+          '" aria-pressed="' +
+          selected +
+          '" title="' +
+          title +
+          '" class="' +
+          (selected ? 'on' : '') +
+          '">' +
+          (weekly ? T('Semana', 'Week') : mode + 'D') +
+          '</button>'
+        );
+      })
+      .join('');
+    return '<span class="switch windowSize" role="group" aria-label="' + label + '">' + options + '</span>';
+  }
   function dayCard(d) {
     const x = byDay[d],
       v = rows.length === 1 && x.n ? x.pairs[0].t : null;
@@ -1006,7 +1083,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
         ? T('Días por PnL', 'Days by PnL')
         : T('Días por mayoría de estrategias', 'Days by majority outcome')) +
       '<span>' +
-      fmt(displayed.reduce((sum, d) => sum + byDay[d].count, 0)) +
+      fmt(visibleTotal.count) +
       T(' cierres</span></div><div class="stats">', ' closes</span></div><div class="stats">') +
       counters
         .map(([v, k, c]) => '<div><b class="' + c + '">' + v + '</b><span>' + k + '</span></div>')
@@ -1895,7 +1972,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     const filtered = rankKeys.some((k) => state.rank[k]);
     const viewCount = runMode()
       ? '<span class="scopeTag">' + T('Período completo', 'Full period') + '</span>'
-      : period.length > 9
+      : pages.length > 1
         ? '<span class="scopeTag">' + visible.length + T(' en estas fechas', ' in view') + '</span>'
         : '';
     $('tableFilters').innerHTML =
@@ -1909,7 +1986,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
         '</button></div>';
     } else if (rows.length && !visible.length) {
       const latest = period.findLastIndex((d) => rows.some((x) => x.ds[d].n)),
-        page = Math.floor((period.length - 1 - latest) / 9);
+        page = pages.findIndex((days) => days.includes(period[latest]));
       $('result').innerHTML =
         `<div class="empty">${T('Sin cierres en las fechas visibles.', 'No closes on the visible dates.')} <button class="plainbtn" data-step="${page - state.page}">${T('Ir al último cierre', 'Show latest close')} · ${dm(period[latest])}</button></div>`;
     }
@@ -2901,13 +2978,21 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     if (panel.hidden) return;
     const t = aggregate(rows);
     const stats = [
-      [T('PnL neto · ', 'Net PnL · ') + unitName(), amount(t.p), cls(t.p)],
+      [T('PnL del período · ', 'Period PnL · ') + unitName(), amount(t.p), cls(t.p), 'periodPnl'],
       [T('Acierto', 'Win rate'), wr(t), ''],
       [T('Rend. (SOL)', 'Return (SOL)'), pct(t), cls(t.ret)],
       [T('Cierres', 'Closed trades'), fmt(t.n), ''],
     ];
+    panel.classList.toggle('withWindow', !runMode());
+    if (!runMode()) {
+      const net = pages.length === 1 ? t.p : visibleTotal.pnl;
+      stats.push([T('PnL visible · ', 'Visible PnL · ') + unitName(), amount(net), cls(net), 'visiblePnl']);
+    }
     panel.innerHTML = stats
-      .map(([k, v, c]) => `<div><small>${k}</small><strong class="${c}">${v}</strong></div>`)
+      .map(
+        ([k, v, c, id]) =>
+          `<div><small>${k}</small><strong${id ? ' id="' + id + '"' : ''} class="${c}">${v}</strong></div>`,
+      )
       .join('');
   }
   function guide() {
@@ -2917,7 +3002,9 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
         : `<div class="kicker">Strategy Analysis by VTCRYPTO</div><h2>Reading your results</h2>
   <p>Closed PAPER trades only. All dates use Central time (America/Chicago). An asterisk marks the cutoff day, which may be incomplete.</p>
   <h3>Table</h3>
-  <p>The summary uses all matching closes in the selected period. A green day means more strategies gained than lost. Net PnL adds the actual amounts, so it can be negative on a majority-green day. A dash means no closes or no data.</p>
+  <p>Period PnL covers all matching closes in the selected period. Visible PnL covers only the dates shown. The fixed columns, win rate, return and close count use the full period. Use these dates limits the analysis to the visible dates.</p>
+  <p>3D, 5D, 7D and 10D count back from the period end. Week groups Monday through Sunday within the period. The first or last group may be shorter. Use the arrows to move between groups.</p>
+  <p>A green day means more strategies gained than lost. Net PnL adds the actual amounts, so it can be negative on a majority-green day. A dash means no closes or no data.</p>
   <p>Win rate counts profitable closes. Return divides total net PnL by total cost in SOL. Daily USD uses each date’s price. Fixed USD uses one reference price. Prices are estimates. Missing prices disable unavailable conversions.</p>
   <p>Click any name for daily history and any date cell for its trades. H marks archived strategies. The small row numbers are display labels. Use the source ID for imports.</p>
   <h3>Charts</h3><p>Compare two strategies on shared days, on matching contracts and dates, or for the full period. Token matching excludes missing addresses. The total includes all matching closes for each side.</p>
@@ -3021,10 +3108,11 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     }
     const W = cols.reduce((s, c) => s + c[1], 0) + 48,
       rh = isM || state.view === 'ranking' ? 54 : 39,
-      limit = Math.floor((7400 - 230) / rh);
+      extra = isM && !runs ? 26 : 0,
+      limit = Math.floor((7400 - 230 - extra) / rh);
     function page(p) {
       const subset = lines.slice(p * limit, (p + 1) * limit),
-        H = 216 + subset.length * rh,
+        H = 216 + extra + subset.length * rh,
         can = document.createElement('canvas'),
         scale = Math.min(2, 12800 / H, Math.sqrt(24000000 / (H * W)));
       can.width = W * scale;
@@ -3044,7 +3132,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
           ctx.fillText(s, x, y, max);
         };
       box(0, 0, W, H, dark ? '#000' : 'white');
-      box(0, 0, W, 100, '#101012');
+      box(0, 0, W, 100 + extra, '#101012');
       box(0, 0, W, 5, '#75c5ff');
       tx('Strategy Analysis', 25, 24, 19, '#ffffff', 'left');
       tx('by VTCRYPTO', 25, 44, 12, '#8fcdff', 'left');
@@ -3098,16 +3186,42 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
         'white',
         'right',
       );
+      if (extra) {
+        const total = aggregate(rows).p;
+        const net = pages.length === 1 ? total : visibleTotal.pnl;
+        tx(
+          T('PnL del período', 'Period PnL') +
+            ' · ' +
+            unit +
+            '  ' +
+            amount(total) +
+            '     |     ' +
+            T('PnL visible', 'Visible PnL') +
+            ' · ' +
+            dlabel(displayed[0], displayed.at(-1)) +
+            '  ' +
+            amount(net) +
+            '   ·   ' +
+            fmt(visibleTotal.count) +
+            T(' cierres', ' closes'),
+          25,
+          103,
+          16,
+          '#8fcdff',
+          'left',
+          W - 50,
+        );
+      }
       let xx = 24;
       cols.forEach(([str, w], i) => {
-        box(xx, 108, w - 2, 45, i > 0 && i < 5 ? '#173952' : '#26262a');
+        box(xx, 108 + extra, w - 2, 45, i > 0 && i < 5 ? '#173952' : '#26262a');
         let day = isM && !runs && i >= 5;
-        tx(str, xx + w / 2, day ? 122 : 131, 16, '#fff', 'center', w - 8);
+        tx(str, xx + w / 2, extra + (day ? 122 : 131), 16, '#fff', 'center', w - 8);
         if (day)
           tx(
             'FG ' + (fg(displayed[i - 5]) ?? '—') + ' · ' + solLine(displayed[i - 5]),
             xx + w / 2,
-            141,
+            141 + extra,
             12,
             '#cbede9',
           );
@@ -3115,7 +3229,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       });
       subset.forEach((item, i) => {
         let x = 24,
-          y = 155 + i * rh;
+          y = 155 + extra + i * rh;
         function cell(s, index, v = 0, sub = '', left = false) {
           let w = cols[index][1],
             bg = v > 0 ? '#d4f3e7' : v < 0 ? '#fee0da' : i % 2 ? '#f4f8fa' : '#eaf1f5',

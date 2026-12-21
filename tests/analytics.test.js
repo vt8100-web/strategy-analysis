@@ -22,6 +22,64 @@ function evaluate(base, unit) {
   return aggregate(rows);
 }
 
+test('Rolling views partition the selected period without dropping or duplicating any dates', () => {
+  const { datePages } = createAnalytics({}, {}, add);
+  for (const width of [3, 5, 7, 10]) {
+    for (const n of [1, 2, 7, 10, 20, 28, 31, 60]) {
+      const period = dates(n);
+      const pages = datePages(period, String(width));
+      assert.deepEqual(pages[0], period.slice(-width));
+      assert.equal(pages.length, Math.ceil(n / width));
+      assert.deepEqual(pages.reverse().flat(), period);
+    }
+  }
+  assert.throws(() => datePages(dates(3), '0'), RangeError);
+});
+
+test('Monday through Sunday stays inside the date filter across a year boundary', () => {
+  const { datePages } = createAnalytics({}, {}, add);
+  const days = Array.from({ length: 16 }, (_, i) => add('2024-12-25', i));
+  const weeks = datePages(days, 'week');
+  assert.deepEqual(
+    weeks.map((week) => [week[0], week.at(-1)]),
+    [
+      ['2025-01-06', '2025-01-09'],
+      ['2024-12-30', '2025-01-05'],
+      ['2024-12-25', '2024-12-29'],
+    ],
+  );
+  assert.deepEqual(weeks.reverse().flat(), days);
+  assert.equal(datePages(days, '7')[0][0], '2025-01-03');
+  assert.deepEqual(datePages(['2025-01-05', '2025-01-06'], 'week'), [['2025-01-06'], ['2025-01-05']]);
+});
+
+test('Every calendar week starts Monday or at the period boundary, including DST changes', () => {
+  const { datePages } = createAnalytics({}, {}, add);
+  const period = dates(280);
+  const pages = datePages(period, 'week');
+  for (const week of pages.slice(1, -1)) {
+    assert.equal(week.length, 7);
+    assert.equal(new Date(week[0] + 'T00:00:00Z').getUTCDay(), 1);
+    assert.equal(new Date(week[6] + 'T00:00:00Z').getUTCDay(), 0);
+  }
+  assert.deepEqual(pages.reverse().flat(), period);
+});
+
+test('Visible PnL distinguishes absent closes from a true break-even and ignores other dates', () => {
+  const { windowTotal } = createAnalytics({}, {}, add);
+  const [a, b, c, d] = dates(4);
+  const daily = {
+    [a]: { count: 0, pnl: 0 },
+    [b]: { count: 1, pnl: 1.25 },
+    [c]: { count: 2, pnl: -1.25 },
+    [d]: { count: 1, pnl: -9 },
+  };
+  assert.deepEqual(windowTotal([a], daily), { count: 0, pnl: null });
+  assert.deepEqual(windowTotal([a, b], daily), { count: 1, pnl: 1.25 });
+  assert.deepEqual(windowTotal([a, b, c], daily), { count: 3, pnl: 0 });
+  assert.deepEqual(windowTotal([c, d], daily), { count: 3, pnl: -10.25 });
+});
+
 test('A positive SOL return can coincide with a loss at daily USD prices', () => {
   const [a, b] = dates(2);
   const base = {
