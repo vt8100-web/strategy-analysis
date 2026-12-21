@@ -22,6 +22,32 @@ function evaluate(base, unit) {
   return aggregate(rows);
 }
 
+test('Sorting signed losses preserves ties, zero, missing quotes and the original rows', () => {
+  const { sortRows } = createAnalytics({}, {}, add);
+  const rows = [null, -0.2, 0, -1.5, undefined, -0.2].map((value, id) => ({ id, value }));
+  const ids = (dir) => sortRows(rows, (row) => row.value, dir, 'en').map((row) => row.id);
+  assert.deepEqual(ids(1), [3, 1, 5, 2, 0, 4]);
+  assert.deepEqual(ids(-1), [2, 1, 5, 3, 0, 4]);
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    [0, 1, 2, 3, 4, 5],
+  );
+});
+
+test('Sorting compares names naturally and uses the rate rather than the number of wins', () => {
+  const { sortRows } = createAnalytics({}, {}, add);
+  const a = { name: 'Idea 10', wins: 3, trades: 5 };
+  const b = { name: 'idea 2', wins: 2, trades: 2 };
+  assert.deepEqual(
+    sortRows([a, b], (x) => x.name, 1, 'es'),
+    [b, a],
+  );
+  assert.deepEqual(
+    sortRows([a, b], (x) => x.wins / x.trades, -1, 'en'),
+    [b, a],
+  );
+});
+
 test('Rolling views partition the selected period without dropping or duplicating any dates', () => {
   const { datePages } = createAnalytics({}, {}, add);
   for (const width of [3, 5, 7, 10]) {

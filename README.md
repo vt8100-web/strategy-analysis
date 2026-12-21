@@ -27,6 +27,8 @@ git clone https://github.com/vt8100-web/strategy-analysis.git
 
 Navigation is local to the open dashboard. Changing language preserves it. Reloading the page or switching datasets starts a new history.
 
+In **Loss Impact**, click a heading to sort and click again to reverse the order. **Worst loss** shows the largest loss first, **Without loss** shows the highest hypothetical profit first, and **Wins** sorts by win rate. **Save image** keeps that order. **Ranking** has its own sort order.
+
 The screenshots below use fictional strategies and prices. Click a daily cell to inspect its closes. In **Charts**, select **Shared days** to compare only the dates on which both strategies recorded closes.
 
 | Daily results | Strategy comparison |

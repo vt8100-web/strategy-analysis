@@ -126,6 +126,21 @@ function createAnalytics(BASE, state, add) {
     }
     return { count, pnl: count ? +pnl.toFixed(11) : null };
   }
-  return { score, calc, streaks, aggregate, datePages, windowTotal };
+  // Keep missing values at the bottom in both directions. Equal values retain
+  // the original row order unless the view supplies a secondary comparison.
+  function sortRows(list, value, dir, locale, tieBreak = () => 0) {
+    const collator = new Intl.Collator(locale, { numeric: true, sensitivity: 'base' });
+    return list.slice().sort((a, b) => {
+      const x = value(a),
+        y = value(b);
+      if (x == null || y == null) {
+        if (x == null && y == null) return tieBreak(a, b);
+        return x == null ? 1 : -1;
+      }
+      const diff = typeof x === 'string' ? collator.compare(x, y) : x - y;
+      return diff * dir || tieBreak(a, b);
+    });
+  }
+  return { score, calc, streaks, aggregate, datePages, windowTotal, sortRows };
 }
 if (typeof module !== 'undefined') module.exports = createAnalytics;

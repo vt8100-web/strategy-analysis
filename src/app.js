@@ -132,9 +132,14 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     displayed,
     rows,
     visible,
+    impactRows,
     byDay,
     baseRows;
-  const { score, calc, streaks, aggregate, datePages, windowTotal } = createAnalytics(BASE, state, add);
+  const { score, calc, streaks, aggregate, datePages, windowTotal, sortRows } = createAnalytics(
+    BASE,
+    state,
+    add,
+  );
   const unitName = () => (state.unit === 'SOL' ? 'SOL' : 'USD'),
     price = (d) => (BASE.sol[d] ? '$' + BASE.sol[d].toFixed(2) : '—'),
     solLine = (d) => 'SOL ' + price(d);
@@ -527,6 +532,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       state.calId = 0;
       state.wonOn = '';
       state.rank = resetRank();
+      state.impactSort = resetImpactSort();
       state.view = 'matrix';
       state.matrixOrder = 'id';
       state.scope = 'all';
@@ -576,16 +582,19 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
         document.querySelector('[data-matrixsort="' + k + '"]')?.focus({ preventScroll: true });
         return;
       }
-      if (q.sortkey) {
-        const r = state.rank;
-        r.dir = r.by === q.sortkey ? -r.dir : q.sortkey === 'name' || q.sortkey === 'low' ? 1 : -1;
-        r.by = q.sortkey;
-        const prev = document.querySelector('.rankTable'),
-          sx = prev?.scrollLeft || 0;
+      if (q.sortkey || q.impactsort) {
+        const key = q.impactsort || q.sortkey,
+          order = q.impactsort ? state.impactSort : state.rank,
+          attr = q.impactsort ? 'data-impactsort' : 'data-sortkey',
+          sx = b.closest('.scroll').scrollLeft;
+        order.dir = order.by === key ? -order.dir : ['name', 'token', 'low'].includes(key) ? 1 : -1;
+        order.by = key;
         render();
-        const next = document.querySelector('.rankTable');
-        if (next) next.scrollLeft = sx;
-        document.querySelector('[data-sortkey="' + r.by + '"]')?.focus({ preventScroll: true });
+        const next = $('result').querySelector('[' + attr + '="' + key + '"]');
+        if (next) {
+          next.closest('.scroll').scrollLeft = sx;
+          next.focus({ preventScroll: true });
+        }
         return;
       }
       if (q.jump) {
@@ -809,6 +818,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       ? sortRank(baseRows)
       : baseRows.slice().sort(isM ? tableCompare : (a, b) => stSort(b) - stSort(a) || a.r.id - b.r.id);
     visible = isM && !runs ? rows.filter((x) => displayed.some((d) => x.ds[d].n)) : rows;
+    impactRows = impact ? sortImpact(flips()) : [];
     $('from').value = state.start;
     $('to').value = state.end;
     $('scope').value = state.scope;
@@ -902,8 +912,8 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
             )
         : impact
           ? T(
-              'Cada fila muestra un día en pérdida que habría sido positivo sin su peor cierre. Es un cálculo retrospectivo. Selecciona la fila para revisar las demás operaciones.',
-              'Each row shows a losing day that would have turned positive without the single worst loss. Select a strategy to inspect the trades.',
+              'Cada fila muestra un día que habría pasado a ganancia sin su peor cierre. Selecciona una columna para ordenar o una estrategia para ver sus cierres.',
+              'Each row shows a day that would have turned profitable without its worst loss. Select a heading to sort or a strategy to inspect its trades.',
             )
           : T(
               'La última columna cuenta los días en que, al quitar la mayor pérdida, el resultado habría pasado de rojo a verde.',
@@ -1705,8 +1715,29 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     }
     return result;
   }
+  const resetImpactSort = () => ({ by: 'date', dir: -1 });
+  state.impactSort = resetImpactSort();
+  const tokenLabel = (token) => token[3] || token[2] + ' CT';
+  const impactDefs = () => [
+    ['name', T('Estrategia', 'Strategy'), (x) => x.r.name, 360],
+    ['date', T('Fecha', 'Date'), (x) => x.d, 150],
+    ['fg', 'F&G', (x) => fg(x.d), 100],
+    ['sol', 'SOL / USD', (x) => BASE.sol[x.d], 130],
+    ['w', T('Aciertos', 'Wins'), (x) => x.t.rate, 160],
+    ['p', 'PnL ' + unitName(), (x) => x.t.p, 160],
+    ['token', T('Moneda', 'Token'), (x) => tokenLabel(x.token), 180],
+    ['low', T('Peor cierre', 'Worst loss'), (x) => x.t.low, 145],
+    ['wo', T('Sin ese cierre', 'Without loss'), (x) => x.t.wo, 160],
+  ];
+  function sortImpact(list) {
+    const { by, dir } = state.impactSort;
+    // flips() already visits the newest dates first.
+    if (by === 'date' && dir === -1) return list;
+    const def = impactDefs().find(([key]) => key === by);
+    return sortRows(list, def[2], dir, en ? 'en' : 'es');
+  }
   function impactInfo() {
-    const a = flips(),
+    const a = impactRows,
       n = rows.reduce((a, x) => a + x.red, 0);
     return [
       [n, T('Casos en rojo', 'Losing results'), 'down'],
@@ -1721,22 +1752,16 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       .join('');
   }
   function impactTable() {
-    const a = flips();
+    const a = impactRows;
     if (!a.length)
       return T(
         '<div class="empty">En estas fechas ningún día rojo habría pasado a verde al quitar un solo cierre.</div>',
         '<div class="empty">No losing day would turn positive by removing a single loss.</div>',
       );
     return (
-      T(
-        '<div class="scroll impact"><table><thead><tr><th>Estrategia</th><th>Fecha</th><th>F&amp;G</th><th>SOL / USD</th><th>Aciertos</th><th>PnL ',
-        '<div class="scroll impact"><table><thead><tr><th>Strategy</th><th>Date</th><th>F&amp;G</th><th>SOL / USD</th><th>Wins</th><th>PnL ',
-      ) +
-      unitName() +
-      T(
-        '</th><th>Moneda</th><th>Peor cierre</th><th>Sin ese cierre</th></tr></thead><tbody>',
-        '</th><th>Token</th><th>Worst loss</th><th>Without loss</th></tr></thead><tbody>',
-      ) +
+      '<div class="scroll impact"><table><thead><tr>' +
+      sortableHead(impactDefs(), state.impactSort, 'data-impactsort') +
+      '</tr></thead><tbody>' +
       a
         .map(
           ({ r, d, t, token }) =>
@@ -1759,7 +1784,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
             '</small></td><td class="tot bad">' +
             amount(t.p) +
             '</td><td class="token">' +
-            esc(token[3] || token[2] + ' CT') +
+            esc(tokenLabel(token)) +
             '</td><td class="down">' +
             amount(t.low) +
             '</td><td class="tot good">' +
@@ -1798,17 +1823,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
     const r = state.rank,
       def = rankDefs().find((f) => f[0] === r.by) || rankDefs()[1],
       fn = def[2];
-    return list.slice().sort((a, b) => {
-      const v = fn(a),
-        w = fn(b);
-      if (v == null && w != null) return 1;
-      if (v != null && w == null) return -1;
-      const result =
-        typeof v === 'string'
-          ? v.localeCompare(w, en ? 'en' : 'es', { numeric: true, sensitivity: 'base' })
-          : v - w;
-      return result * r.dir || b.t.p - a.t.p || a.r.id - b.r.id;
-    });
+    return sortRows(list, fn, r.dir, en ? 'en' : 'es', (a, b) => b.t.p - a.t.p || a.r.id - b.r.id);
   }
   function rankPass(x, k, filters = state.rank) {
     const f = filters[k];
@@ -2308,30 +2323,36 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       '</small></button>'
     );
   }
-  function ranking() {
-    const r = state.rank;
-    const head = rankDefs()
+  function sortableHead(defs, r, attr) {
+    return defs
       .map(([k, title]) => {
         const on = k === r.by,
           sort = on ? (r.dir === 1 ? 'ascending' : 'descending') : 'none';
+        const hint =
+          k === 'changes' ? rescueHint() : k === 'w' ? T('Porcentaje de aciertos', 'Win rate') : title;
         const icon = on ? (r.dir === 1 ? 'M3 10l5-5 5 5' : 'M3 6l5 5 5-5') : 'M4 6l4-4 4 4M4 10l4 4 4-4';
         return (
           '<th scope="col" aria-sort="' +
           sort +
           '" class="' +
           (on ? 'sorted' : '') +
-          '"><button data-sortkey="' +
+          '"><button ' +
+          attr +
+          '="' +
           k +
           '" title="' +
-          (k === 'changes' ? rescueHint() : title) +
+          esc(hint) +
           '"><span>' +
-          title +
+          esc(title) +
           '</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="' +
           icon +
           '"/></svg></button></th>'
         );
       })
       .join('');
+  }
+  function ranking() {
+    const head = sortableHead(rankDefs(), state.rank, 'data-sortkey');
     const body = visible
       .map(
         (x) =>
@@ -3085,18 +3106,12 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
         [rescueTitle(), 160],
       );
     if (impact)
-      cols = [
-        [T('Estrategia', 'Strategy'), 360],
-        [T('Fecha', 'Date'), 150],
-        ['F&G', 100],
-        [T('Aciertos', 'Wins'), 160],
-        ['PnL ' + unit, 160],
-        [T('Moneda', 'Token'), 180],
-        [T('Peor cierre', 'Worst loss'), 145],
-        [T('Sin ese cierre', 'Without loss'), 160],
-      ];
-    if (isC || impact) cols.push(['SOL / USD', 130]);
-    const lines = runs ? matched : impact ? flips() : isC ? period : visible;
+      cols = impactDefs().map(([key, title, , width]) => {
+        const { by, dir } = state.impactSort;
+        return [title + (by === key ? (dir === 1 ? ' ↑' : ' ↓') : ''), width];
+      });
+    if (isC) cols.push(['SOL / USD', 130]);
+    const lines = runs ? matched : impact ? impactRows : isC ? period : visible;
     if (!lines.length) {
       dialog(
         T(
@@ -3257,13 +3272,13 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
             identifier(r) + '   ' + r.name,
             dateTitle(d),
             fg(d) ?? '—',
+            price(d),
             fraction(t) + ' · ' + wr(t),
             amount(t.p),
-            token[3] || token[2] + ' CT',
+            tokenLabel(token),
             amount(t.low),
             amount(t.wo),
-            price(d),
-          ].forEach((val, k) => cell(val, k, k === 4 || k === 6 ? -1 : k === 7 ? 1 : 0, '', k === 0));
+          ].forEach((val, k) => cell(val, k, k === 5 || k === 7 ? -1 : k === 8 ? 1 : 0, '', k === 0));
           return;
         }
         if (solo) {
