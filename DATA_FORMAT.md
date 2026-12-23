@@ -22,6 +22,22 @@ Check the source field meanings before mapping them. Convert close timestamps an
 
 In **Compare**, **Shared days** requires a close from every selected strategy on that local date. **Same tokens** also requires the same full `token_address` on that date across all selected strategies. Every matching close counts once, including partial sales. A ticker alone cannot establish a match. Closes missing an address still count in **Full period** and on shared dates.
 
+### HOTBOT MCP input
+
+This optional input is for [the agent helper](AGENTS.md#local-helper-for-agents). The dashboard itself imports only v1 JSON or CSV. It never stores a connection key.
+
+| Decoded source | Keep for conversion |
+| --- | --- |
+| `get_team` | `workspace.mode` = `paper`, `strategies` and `archived` arrays, optional positive `money.solUsd` as one fixed reference rate |
+| Both team arrays | Stable string `id`, `name`, `mode` = `paper`, optional `traded`, `sold`, `wins`, `realizedPnlSol`, `startedAt` and `archivedAt` (Unix milliseconds or ISO UTC with Z). Keep hidden archived records. |
+| Current team strategies | Optional verified `settings.exits.takeProfits` entries with `gainPct` and `sellPct`. The helper takes tags from the gain target. It can map an optional current plan when all required fields are available. |
+| `get_stats` | `portfolio` = `paper`, `strategies` and `archived` arrays with `id` and available `portfolio`, `sold`, `won` and `realizedPnlSol` for checks |
+| `get_trades` | All pages with the fields in the mapping above. `closedAt` is UTC, `untrusted.symbol` is optional display text and `address` is the asset mint. Never include wallet addresses. |
+
+Use ISO timestamps with Z (seconds or milliseconds) for `until`, optional `since` and `closedAt`. The converter uses the original timestamps to check the range before deriving local seconds. It keeps the net `pnlSol` and positive `inSol` reported for each close. Budget and maximum buy size cannot establish actual cost. Leave daily prices and Fear & Greed absent unless independently verified by date.
+
+The converter rejects ambiguous scope, broken cursor chains and conflicting IDs. Its separate checks report distinguishes `MATCHES_AVAILABLE_CONTROLS`, `INDETERMINATE` and `UPDATE_ONLY`. Even matching controls cannot prove that HOTBOT retained every historical close. Check portfolio resets, gaps and differences in timing. Some archived entries have no independent count. Compare each strategy separately. The app can merge earlier backups from the same portfolio.
+
 ## JSON structure
 
 Use actual JSON numbers for amounts and booleans for status. IDs and names are strings. Each file must define every strategy used by its trades.
@@ -75,10 +91,12 @@ Missing history does not imply zero PnL. Keep such strategies in the catalog wit
 Only include `plan` for a non-archived strategy with verified current rules. These describe its present configuration. They cannot establish which settings produced historical closes. Omit the entire object if any required field is unknown. Use nonnegative numbers and represent percentages in points, so 5 means 5%.
 
 - `stage` is `bonding` or `graduated`. `size` is the positive buy limit in SOL. `dip` is the entry dip percentage.
-- `cap` is the USD market cap range [low, high], with high ≥ low. `liquidity` and `volume` are minimum USD liquidity and 24-hour volume. `top` and `dev` are the top-ten concentration limit and developer rejection threshold in percent.
+- `cap` is the USD market cap range [low, high], with high ≥ low. `liquidity` and `volume` are minimum USD liquidity and 24-hour volume. `top` and `dev` are the top-ten concentration limit and developer holding threshold in percent.
 - `tp` contains [gain %, initial position sold %] pairs. `trail` contains [trigger gain %, trailing distance %] pairs. Each list accepts up to 100 pairs. Use an empty list when the rule is disabled.
 
 Optional rules include `age` [min, max] in minutes with max ≥ min, `hard` (stop %), `be` (minutes), `dead` (one-minute drop %), a `stall` object with `minutes` and `armAtGainPct`, and a `drain` object with `minutes` and `dropPct`.
+
+The HOTBOT helper reads the single `streams` stage, `tradeSol`, `minMarketCapUsd`, `maxMarketCapUsd`, `dipPct`, `minLiquidityUsd`, `minVolume24hUsd`, `maxTop10Percent`, `maxDevPercent`, and `exits.takeProfits` and `exits.stopLosses`. It omits the plan when a required field is missing or a rule cannot be expressed faithfully, such as a time-delayed trail. The model confidence field `deadBuyCut` is different from a price drop. A plan is a current summary and cannot reproduce the trading engine.
 
 ## CSV structure
 

@@ -2,24 +2,36 @@
 
 *An independent, open-source analytics tool for the HOTBOT community.*
 
+[**Download ZIP**](https://github.com/vt8100-web/strategy-analysis/archive/refs/heads/main.zip) · [**Copy the AI prompt**](docs/PROMPT_EN.md) · [**En español**](#en-español) · [**Prompt en español**](docs/PROMPT_ES.md) · [MIT](LICENSE)
+
 Review paper trades locally. Explore daily results, compare up to four strategies on shared days or tokens, inspect the calendar, sort rankings and see how individual losses affect the totals. English and Spanish, light and dark themes.
 
 This free community project is developed independently by VTCRYPTO. It has no official affiliation with HOTBOT. The demo and sample files are fictional. No wallet, login, API key or live account is required. The dashboard cannot place trades.
 
 ## Quick start
 
-Clone the repository with Git or GitHub Desktop.
+1. [Download the ZIP](https://github.com/vt8100-web/strategy-analysis/archive/refs/heads/main.zip), extract the whole folder and double-click **index.html**. Keep the `src` folder next to it. The demo runs locally in a modern browser without installation.
+2. Try **Import data → Choose file** with [the sample JSON](examples/portfolio.json) or [CSV](examples/trades.csv). In **All strategies → All history → SOL**, either example gives 8 closes, 5 wins and +0.09 SOL. **Reload the tab to clear the sample before using your own history.**
+3. For your own data, follow the steps below. Use JSON to include the full catalog. CSV covers closes only.
 
-```sh
-git clone https://github.com/vt8100-web/strategy-analysis.git
-```
+### Get your HOTBOT history
 
-1. Open the **strategy-analysis** folder and double-click **index.html**. The demo runs in a modern browser. No installation, account connection or server is required.
-2. Open **Import data**. Try [the example JSON](examples/portfolio.json) or [the CSV](examples/trades.csv). Select **All strategies**, **All history** and **SOL**. Either example should give 8 closes, 5 wins and +0.09 SOL.
-3. For your own data, choose **Copy instructions** in the import dialog. Give those instructions and the exports you choose to share to your preferred AI. A coding assistant working in this folder can follow [AGENTS.md](AGENTS.md). Check its output against [DATA_FORMAT.md](DATA_FORMAT.md) and your original reports.
-4. Import the resulting JSON. Check the strategy registry, close count, dates and net PnL. JSON supports the entire catalog. CSV only describes closed trades.
+1. Add the [official HOTBOT MCP server](https://usehotbot.com/) to your compatible AI agent at `https://api.usehotbot.com/mcp`. Authorize a **read-only key** in your client's secure connection settings. Never paste any key into a chat, this dashboard or GitHub.
+2. Open **Import data → HOTBOT MCP · Full history → Copy AI prompt** or [copy it here](docs/PROMPT_EN.md). Paste it into a private chat with your connected agent. The agent needs tool access and file output. Your AI provider can see the records it reads. The dashboard stays offline.
+3. Save **portfolio.json** and review the agent's coverage report. Use **Choose file → Open my data**. Verify the strategy registry, dates, close counts and net SOL per strategy. Save **Backup JSON** before closing or reloading.
 
-**Keep your history.** Use **Merge with my data** for later batches. Stable strategy and close IDs keep old records and let new or archived strategies appear automatically on import. Use **Backup JSON** before closing, reloading or replacing a tab. Manual imports live in that tab. Reopening a prepared HTML restores its embedded snapshot.
+**Without MCP**, select **My exported files** and share only authorized PAPER exports with your assistant. You can also [prepare the JSON yourself](DATA_FORMAT.md). Coding assistants can use [the local converter](AGENTS.md#read-hotbot-through-mcp).
+
+Archived strategies appear in the registry when the source provides them. The dashboard can show only the closes returned by HOTBOT or preserved in a previous export. Missing closes are unknown. A zero result requires an actual break-even close.
+
+### Update your history
+
+1. Use the same PAPER portfolio. After reopening the app, import your last **Backup JSON** first. If your history is already open, save a backup now.
+2. Go to **Import data → Update from my backup → Copy AI prompt**. Only your cutoff date is added. Ask the connected agent for **update.json**. The request starts at UTC midnight on the last Chicago date so it deliberately overlaps your previous import.
+3. Choose **update.json → Merge with my data**. Review new closes and the cutoff, then select **Merge and open**. Matching strategy and close IDs count once. Different strategies can have identical names. If you see an ID conflict, check the original records before proceeding.
+4. Verify **All strategies → All history → SOL**, then save a **new Backup JSON**. Retain the previous backup. Manual changes live only in this tab. Reopening a prepared HTML restores the snapshot it was built with.
+
+If the previous download was partial or older trades were added late, request **Full history** and merge it. Keep different accounts and reset portfolios separate. Use **Replace** only for a verified complete snapshot. Updating the app is separate from updating your data. Download a fresh ZIP in another folder and import your backup there.
 
 **Take profit** groups strategies by exit style and target. Selecting **Ladder** and **TP 30%** requires both. Use optional JSON [tags](DATA_FORMAT.md#take-profit) only for verified styles and targets. A 2x target means a 100% gain. To limit the search to imported tags and plans, turn off **Include name suggestions** when it appears. A name alone cannot confirm historical settings.
 
@@ -84,11 +96,26 @@ Open `private/index.html` for your data or `dist/Strategy-Analysis.html` for the
 
 *Herramienta de análisis independiente y de código abierto para la comunidad de HOTBOT.*
 
-Es un proyecto gratuito de VTCRYPTO, sin afiliación oficial con HOTBOT. La demo y los ejemplos son ficticios. No se solicita una wallet, acceso a tu cuenta ni credenciales.
+Es un proyecto gratuito de VTCRYPTO, sin afiliación oficial con HOTBOT. La demo y los ejemplos usan datos ficticios. El programa se ejecuta en tu navegador, sin instalar nada. No necesita tu wallet ni puede operar.
 
-Abre **index.html** y pulsa **ES**. En **Importar datos**, copia las instrucciones para tu IA y adjunta únicamente los archivos que quieras compartir. Pídele un JSON con el catálogo completo y los cierres. Importa el resultado y revisa **Todas las estrategias → Todo el historial → SOL**. Las estrategias sin cierres quedan en el registro y se excluyen del rendimiento.
+1. [Descarga el ZIP](https://github.com/vt8100-web/strategy-analysis/archive/refs/heads/main.zip), extrae la carpeta completa y abre **index.html**. Deja la carpeta `src` a su lado. Pulsa **ES**.
+2. Para probarlo, ve a **Importar datos → Elegir archivo** y abre [el JSON de ejemplo](examples/portfolio.json). Selecciona **Todas las estrategias → Todo el historial → SOL**. Deben aparecer 8 cierres, 5 aciertos y +0.09 SOL. Recarga la pestaña para descartar el ejemplo antes de cargar tus datos.
+3. Para usar tu historial, añade el [servidor MCP oficial de HOTBOT](https://usehotbot.com/) a tu agente compatible en `https://api.usehotbot.com/mcp`. Autoriza una **clave de solo lectura** en sus ajustes seguros. Nunca la pegues en el chat, el programa ni GitHub.
+4. En **Importar datos → MCP de HOTBOT · Historial completo → Copiar prompt para IA**, copia las instrucciones o [ábrelas aquí](docs/PROMPT_ES.md). Pégalas en una conversación privada con el agente conectado. El agente debe poder consultar las herramientas y crear archivos. Tu proveedor de IA podrá ver los registros que consulte.
+5. Guarda **portfolio.json** y revisa el informe de cobertura. Pulsa **Elegir archivo → Abrir mis datos**. Verifica el registro de estrategias, las fechas, los cierres y el resultado en SOL de cada estrategia. Descarga un **Respaldo JSON** antes de cerrar o recargar.
 
-Para actualizar, usa **Combinar con mis datos** y descarga **Respaldo JSON** antes de cerrar la pestaña. Para abrir directamente tu historial, guarda el JSON completo en `private/portfolio.json`, ejecuta `python tools/prepare.py private/portfolio.json` y abre `private/index.html`. Ese HTML contiene tus datos privados.
+**Sin MCP**, elige **Mis archivos exportados** y comparte con tu asistente solo las exportaciones PAPER que autorices. También puedes [preparar el JSON](DATA_FORMAT.md) por tu cuenta. Las archivadas que entregue la fuente aparecerán en el registro. Solo se pueden recuperar los cierres que HOTBOT devuelva o que hayas guardado antes. La ausencia de cierres no significa ganancia cero.
+
+### Actualizar tu historial
+
+1. Si reabriste el programa, importa primero tu último **Respaldo JSON**. Si tus datos ya están abiertos, guarda una copia. Trabaja siempre con el mismo portafolio PAPER.
+2. Vuelve a **Importar datos → Actualizar desde mi respaldo → Copiar prompt para IA**. Solo se añade la fecha de corte al prompt. Solicita **update.json** a tu agente. La consulta empieza a medianoche UTC de la fecha de corte en Chicago e incluye intencionalmente algunos cierres anteriores.
+3. Elige **update.json → Combinar con mis datos**. Revisa cuántos cierres se agregan y hasta qué fecha. Pulsa **Combinar y abrir**. Los ID de cierre repetidos en una misma estrategia cuentan una vez. Las estrategias con el mismo nombre y distinto ID se mantienen separadas. Si hay un conflicto, revisa los registros originales.
+4. Comprueba **Todas las estrategias → Todo el historial → SOL** y descarga un **nuevo Respaldo JSON**. Conserva el anterior. Los cambios manuales quedan en la pestaña actual. Al reabrir un HTML preparado se recupera su corte original.
+
+Si hubo una descarga incompleta o se agregaron cierres antiguos, solicita de nuevo **Historial completo** y combínalo. Separa cuentas y portafolios reiniciados. Usa **Reemplazar** únicamente con un histórico completo verificado. Para actualizar el programa, extrae el ZIP nuevo en otra carpeta e importa tu respaldo.
+
+Si prefieres abrir tu historial directamente, guarda el JSON completo en `private/portfolio.json`, ejecuta `python tools/prepare.py private/portfolio.json` y abre `private/index.html`. Este HTML contiene tus datos privados.
 
 **Toma de ganancias** agrupa las estrategias por forma y objetivo de salida. Si eliges **Escalera** y **TP 30%**, solo verás estrategias que cumplan ambas condiciones. Reserva el campo opcional [tags](DATA_FORMAT.md#take-profit) para estilos y objetivos verificados. Un objetivo de 2x equivale a un 100% de ganancia. Cuando aparezca **Incluir sugerencias por nombre**, desmárcalo para usar solo los planes y las etiquetas importadas. El nombre por sí solo no confirma la configuración histórica.
 
@@ -131,6 +158,14 @@ The entry point loads plain CSS and JavaScript from `src/`. Data validation and 
 Run the tests with Node.js 20+ and Python 3.10+ from the project root. No third-party packages are required.
 
 ```sh
-node --test tests/data.test.js tests/analytics.test.js
+node --test tests/data.test.js tests/analytics.test.js tests/hotbot.test.js
 python -B -m unittest discover -s tests -v
 ```
+
+## License / Licencia
+
+Copyright (c) 2026 VTCRYPTO · [MIT License](LICENSE)
+
+You can use, modify and redistribute the software, including commercially, with the copyright and license notice. Keep personal portfolios private.
+
+Puedes usar, modificar y redistribuir el programa, incluso comercialmente, conservando el aviso de autoría y la licencia. Mantén privados los portafolios personales.

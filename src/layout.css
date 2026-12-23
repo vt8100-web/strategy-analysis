@@ -147,6 +147,42 @@
 .dataPanel .facts[open] {
   padding: 0 12px 12px;
 }
+.promptBox {
+  margin: 16px 0 20px;
+}
+.promptBox h3 {
+  font-size: 16px;
+  margin: 0 0 10px;
+}
+.promptActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.promptActions select,
+.promptActions button {
+  max-width: 100%;
+}
+.promptBox code,
+#copyStatus {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.promptBox .facts {
+  margin: 6px 0 0;
+}
+.promptBox ol {
+  padding-inline-start: 22px;
+  line-height: 1.55;
+}
+.promptBox li + li {
+  margin-top: 8px;
+}
+.promptBox [hidden] {
+  display: none;
+}
 #aiPrompt {
   display: block;
   resize: vertical;
@@ -157,7 +193,9 @@
   border: 1px solid var(--line);
   border-radius: 8px;
   color: var(--ink);
-  font: 14px/1.45 inherit;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.45;
   margin: 10px 0;
 }
 .dataError {

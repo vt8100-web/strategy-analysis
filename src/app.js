@@ -3291,7 +3291,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
       T('Liquidez', 'Liquidity') + ' ≥ ' + usdSize(s.liquidity),
       T('Volumen 24 h', '24h volume') + ' ≥ ' + usdSize(s.volume),
       'Top 10 ≤ ' + s.top + '%',
-      T('Rechazo dev', 'Dev rejection') + ' ≥ ' + s.dev + '%',
+      T('Umbral dev', 'Dev threshold') + ' ' + s.dev + '%',
       s.age ? T('Edad ', 'Age ') + s.age.join('–') + ' min' : '',
     ]
       .filter(Boolean)
@@ -3429,7 +3429,7 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
         const others = (s) => guardText({ ...s, hard: null, trail: [] }) || '—';
         addField(T('Otras salidas', 'Other exits'), others(a), others(b));
       }
-      addField(T('Rechazo dev', 'Dev rejection'), '≥ ' + a.dev + '%', '≥ ' + b.dev + '%');
+      addField(T('Umbral dev', 'Dev threshold'), a.dev + '%', b.dev + '%');
       addField(T('Liquidez mínima', 'Min liquidity'), usdSize(a.liquidity), usdSize(b.liquidity));
       addField(T('Volumen mín. 24 h', 'Min 24h volume'), usdSize(a.volume), usdSize(b.volume));
       addField('Top 10', '≤ ' + a.top + '%', '≤ ' + b.top + '%');
@@ -3710,6 +3710,8 @@ function startDashboard({ BASE, plans, archiveSamples }, workspace, listen) {
         ? spanishGuide()
         : `<div class="kicker">Strategy Analysis by VTCRYPTO</div><h2>Reading your results</h2>
   <p>Closed PAPER trades only. All dates use Central time (America/Chicago). An asterisk marks the cutoff day, which may be incomplete.</p>
+  <h3>Keep your history up to date</h3>
+  <p>Use Import data to copy the HOTBOT MCP prompt. Ask your agent for full history the first time. Save Backup JSON after every import. On your next visit, open that backup before choosing Update from my backup. Merge the new file, check the new closes and save another backup. For a gap in older dates, request full history again and merge it.</p>
   <h3>Table</h3>
   <p>Period PnL covers all matching closes in the selected period. Visible PnL covers only the dates shown. The fixed columns, win rate, return and close count use the full period. Use these dates limits the analysis to the visible dates.</p>
   <p>3D, 5D, 7D and 10D count back from the period end. Week groups Monday through Sunday within the period. The first or last group may be shorter. Use the arrows to move between groups.</p>

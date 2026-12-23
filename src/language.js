@@ -86,6 +86,8 @@ function spanishGuide() {
     <p>El registro muestra todas las estrategias. Solo se calculan resultados para las que tienen cierres en el período seleccionado. Un guion indica que falta información.</p>
     <p>El balance de días verdes refleja cuántas estrategias ganaron frente a las que perdieron. El PnL neto suma los importes. Puede haber mayoría verde y pérdida neta.</p>
     <p>El acierto es la proporción de cierres positivos. El rendimiento divide el PnL neto entre el costo en SOL. Pulsa el signo de interrogación para comparar las conversiones.</p>
+    <h3>Mantén tu historial al día</h3>
+    <p>En Importar datos, copia el prompt para el MCP de HOTBOT. Pide el historial completo la primera vez. Guarda un Respaldo JSON después de cada importación. Al volver, abre ese respaldo antes de elegir Actualizar desde mi respaldo. Combina el archivo nuevo, revisa los cierres añadidos y guarda otro respaldo. Si faltan fechas anteriores, solicita de nuevo el historial completo y combínalo.</p>
     <h3>Tabla</h3>
     <p>El PnL del período incluye todos los cierres que cumplen los filtros. El PnL visible cubre solo las fechas que ves. Las columnas fijas, el acierto, el rendimiento y la cantidad de cierres corresponden al período completo. Pulsa «Solo estas fechas» para limitar el análisis al bloque visible.</p>
     <p>3D, 5D, 7D y 10D cuentan hacia atrás desde el final del período. Semana agrupa de lunes a domingo. El primer o último bloque puede ser más corto. Usa las flechas para cambiar de bloque.</p>
